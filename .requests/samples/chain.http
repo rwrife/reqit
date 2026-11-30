@@ -1,0 +1,21 @@
+### login
+# @name login
+# @capture token: string secret = $.access_token
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "user": "{{user}}", "pass": "{{pass}}" }
+
+###
+
+### me
+# @name me
+GET {{baseUrl}}/me
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+###
+
+### logout
+# @name logout
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{token}}

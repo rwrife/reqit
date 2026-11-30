@@ -61,6 +61,9 @@
     "workspaceContains:.requests/**/*.grpc"
   ],
   "main": "./dist/extension.js",
+  "bin": {
+    "reqit": "./dist/cli.js"
+  },
   "contributes": {
     "languages": [
       {
@@ -123,6 +126,16 @@
       {
         "command": "reqit.sendRequest",
         "title": "Reqit: Send Request",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.runFile",
+        "title": "Reqit: Run File",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.showChainPreview",
+        "title": "Reqit: Show Chain Preview",
         "category": "Reqit"
       },
       {

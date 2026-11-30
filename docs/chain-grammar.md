@@ -1,12 +1,10 @@
 # Request chaining grammar (core contract)
 
 **Status:** Implemented as the pure core module `src/core/chain/` (issue
-[#47](https://github.com/rwrife/reqit/issues/47)) and wired into the VS Code
-send path (`▶ Send Request`): the extension resolves chain references before
-sending, records named requests/responses + captures per window session, and
-refuses to send when a chain reference is unresolved. `Run file`
-orchestration, codelens previews, and CLI `reqit run` integration are the
-remaining slices of #47.
+[#47](https://github.com/rwrife/reqit/issues/47)), wired into VS Code
+`▶ Send Request` and `▶ Run File`, and available to the CLI as
+`reqit run <file.http>`. Captures and responses remain per-run/in-memory,
+capture previews are redacted, and unresolved references block execution.
 
 Reqit chaining lets one named request feed another:
 
@@ -119,7 +117,9 @@ body cannot amplify work to O(references × body size).
   contains an active secret), and adapters get per-send
   redaction material (`resolvedSecrets` / `resolvedSecretNames` from
   `prepareChainSend`) to enforce the same boundary for hovers, history,
-  exports, and clipboard output. Redaction provenance is VALUE-EQUALITY
+  exports, and clipboard output. Codelens previews show capture names and
+  resolved non-secret values; secret captures display `[REDACTED]`.
+  Redaction provenance is VALUE-EQUALITY
   based: a direct response reference (`{{login.response.body.$.token}}`)
   whose substituted text equals a secret capture's value is listed for
   redaction exactly like a bare `{{tok}}` reference — the ref style cannot
@@ -214,6 +214,9 @@ history.
 | `src/core/chain/jsonpath.ts` | Parser + evaluator for the bounded JSONPath subset.  |
 | `src/core/chain/resolver.ts` | Reference parsing/classification, chain store (records + captures), text/request resolution (incl. capture-name refs), capture application, name validation. |
 | `src/core/chain/send.ts` | Send-path pipeline: `prepareChainSend` (pre-send resolution + secret-substitution provenance) and `recordChainExchange` (post-response recording with failure-safe semantics). |
+| `src/core/chain/preview.ts` | Redaction-safe codelens capture previews. |
+| `src/core/runner.ts` | Pure declaration-order file-run orchestrator shared by VS Code and CLI. |
+| `src/cli/reqit.ts` | `reqit run` CLI adapter. |
 | `src/core/chain/index.ts` | Barrel of the pure surface.                             |
 
 Tests: `test/chain.jsonpath.test.ts`, `test/chain.resolver.test.ts`,

@@ -49,3 +49,7 @@ export {
   type ChainRecordResult,
   type SendExchange,
 } from './send.js';
+export {
+  buildChainCodelensPreview,
+  type ChainCodelensPreview,
+} from './preview.js';
