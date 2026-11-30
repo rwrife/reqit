@@ -32,7 +32,13 @@ const ENV_JSON = `{
 }
 `;
 
+const AUTH_JSON = `{
+}
+`;
+
 const GITIGNORE = `.history/
+.http-env.json
+.http-auth.json
 `;
 
 export async function initWorkspace(): Promise<void> {
@@ -56,6 +62,7 @@ export async function initWorkspace(): Promise<void> {
     ['hello.http', SAMPLE_HTTP],
     ['chain.http', SAMPLE_CHAIN_HTTP],
     ['.http-env.json', ENV_JSON],
+    ['.http-auth.json', AUTH_JSON],
     ['.gitignore', GITIGNORE],
   ] as const) {
     const target = vscode.Uri.joinPath(root, name);

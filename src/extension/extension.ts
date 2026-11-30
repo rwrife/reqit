@@ -51,7 +51,13 @@ import { planDuplicateRequest } from '../core/duplicateRequest.js';
 import { planDeleteRequest } from '../core/deleteRequest.js';
 import { planMoveRequest } from '../core/moveRequest.js';
 import { EnvManager } from './envManager.js';
+import { AuthManager } from './authManager.js';
+import { CookieManager } from './cookieManager.js';
+import { ConfigView } from './configView.js';
 import { buildGrpcCodeLenses, parseGrpcFile } from '../core/grpc.js';
+import { mergeQuery, type TlsMaterial } from '../core/auth.js';
+import { readFile } from 'node:fs/promises';
+import * as path from 'node:path';
 
 interface LastSseTranscript {
   content: string;
@@ -150,6 +156,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const envManager = new EnvManager(context);
   context.subscriptions.push(envManager);
   void envManager.init();
+  const authManager = new AuthManager(context);
+  context.subscriptions.push(authManager);
+  void authManager.init();
+  const cookieManager = new CookieManager(context);
+  context.subscriptions.push(cookieManager);
+  void cookieManager.init();
+  const configView = new ConfigView(envManager, authManager, cookieManager);
+  context.subscriptions.push({ dispose: () => configView.dispose() });
 
   // Warn once per dirty editor until it closes or a later disk event sees it clean.
   const warnedExternalEdits = new Set<string>();
@@ -722,6 +736,14 @@ export function activate(context: vscode.ExtensionContext): void {
           vscode.window.showWarningMessage('Reqit: use the Copy as curl codelens.');
           return;
         }
+        if (arg.revealSecrets) {
+          const choice = await vscode.window.showWarningMessage(
+            'Copy cURL with secret values?',
+            { modal: true, detail: 'This places plaintext secrets on the clipboard. They may enter shell history or logs.' },
+            'Reveal and copy',
+          );
+          if (choice !== 'Reveal and copy') return;
+        }
         const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(arg.documentUri));
         const parsed = parseHttpFile(doc.getText());
         const req = parsed.requests.find((r) => r.requestLineIndex === arg.requestLineIndex);
@@ -756,11 +778,28 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
+        let copyAuthSecrets: string[] = [];
+        let copyUrl = substituted.url;
+        let copyHeaders = substituted.headers;
+        if (req.directives['auth']) {
+          try {
+            const auth = await authManager.buildAuth(req.directives['auth']);
+            copyAuthSecrets = auth.secretValues;
+            copyUrl = mergeQuery(copyUrl, auth.resolved.query);
+            const base = Object.fromEntries(copyHeaders.map((header) => [header.name, header.value]));
+            copyHeaders = Object.entries({ ...auth.resolved.headers, ...base }).map(([name, value]) => ({ name, value }));
+          } catch (err) {
+            vscode.window.showErrorMessage(
+              `Reqit: auth '${req.directives['auth']}' failed — ${(err as Error).message ?? String(err)}`,
+            );
+            return;
+          }
+        }
         // Same taint closure as runRequest (issue #47 review S5): env-injected
         // expansions of secret text — including complete post-substitution
         // derived variants — join the clipboard redaction set.
         const copyClosure = deriveSecretVariants(
-          [...chained.resolvedSecrets, ...secretValues],
+          [...chained.resolvedSecrets, ...secretValues, ...copyAuthSecrets],
           substituted.injected,
         );
         const copySecrets = copyClosure.variants;
@@ -768,7 +807,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // closure while secrets are in play, mirroring runRequest (issue #47
         // review r7 SEC1 + r9): either state means the redaction set may be
         // missing the exact derived value that reached the wire.
-        const hasSecretCandidates = chained.resolvedSecrets.length > 0 || secretValues.length > 0;
+        const hasSecretCandidates = chained.resolvedSecrets.length > 0 || secretValues.length > 0 || copyAuthSecrets.length > 0;
         if (hasSecretCandidates && (substituted.injectedOverflow || copyClosure.truncated)) {
           vscode.window.showErrorMessage(
             'Reqit: too many substitutions to guarantee secret redaction — copy blocked. Reduce templated references (over 1000 recorded substitutions or over-bound secret template expansions) and try again.',
@@ -779,8 +818,8 @@ export function activate(context: vscode.ExtensionContext): void {
         try {
           opts = toUndiciRequest({
             ...req,
-            url: substituted.url,
-            headers: substituted.headers,
+            url: copyUrl,
+            headers: copyHeaders,
             body: substituted.body,
           });
         } catch (err) {
@@ -819,6 +858,44 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       if (!pick) return;
       await envManager.setSecret(pick.env, pick.name);
+    }),
+    vscode.commands.registerCommand('reqit.manageConfiguration', () => configView.show()),
+    vscode.commands.registerCommand('reqit.openAuthFile', () => authManager.openAuthFile()),
+    vscode.commands.registerCommand('reqit.setAuthSecret', async () => {
+      const refs = authManager.listSecretRefs();
+      if (refs.length === 0) {
+        vscode.window.showInformationMessage('Reqit: no auth secrets are declared in .http-auth.json.');
+        return;
+      }
+      const pick = await vscode.window.showQuickPick(
+        refs.map((ref) => ({
+          label: `${ref.profile}.${ref.field}`,
+          profile: ref.profile,
+          field: ref.field,
+        })),
+        { placeHolder: 'Select auth secret to set' },
+      );
+      if (!pick) return;
+      await authManager.setSecret(pick.profile, pick.field);
+    }),
+    vscode.commands.registerCommand('reqit.authorizeOAuth2', async () => {
+      const profiles = authManager.availableProfiles;
+      const pick = await vscode.window.showQuickPick(profiles, {
+        placeHolder: 'Select OAuth2 auth profile',
+      });
+      if (!pick) return;
+      try {
+        await authManager.authorizeOAuth2(pick);
+        vscode.window.showInformationMessage(`Reqit: OAuth2 profile '${pick}' authorized.`);
+      } catch (err) {
+        vscode.window.showErrorMessage(
+          `Reqit: OAuth2 authorization failed — ${(err as Error).message ?? String(err)}`,
+        );
+      }
+    }),
+    vscode.commands.registerCommand('reqit.clearCookies', async () => {
+      await cookieManager.clear();
+      vscode.window.showInformationMessage('Reqit: workspace cookies cleared.');
     }),
     vscode.commands.registerCommand(
       'reqit.sendRequest',
@@ -867,7 +944,7 @@ export function activate(context: vscode.ExtensionContext): void {
           method: req.method,
           url: req.url,
         });
-        await runRequest(context, req, envManager);
+        await runRequest(context, req, envManager, authManager, cookieManager);
       },
     ),
     vscode.commands.registerCommand(
@@ -991,10 +1068,38 @@ async function saveLastSseTranscript(): Promise<void> {
   }
 }
 
+async function buildTlsAgent(tls: TlsMaterial | undefined): Promise<import('undici').Agent | undefined> {
+  if (!tls) return undefined;
+  const { Agent } = await import('undici');
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const resolveTlsPath = (filePath: string): string =>
+    path.isAbsolute(filePath) ? filePath : path.resolve(workspace ?? process.cwd(), '.requests', filePath);
+  if (tls.format === 'pfx') {
+    if (!tls.pfxPath) throw new Error('mTLS PFX path is missing');
+    return new Agent({
+      connect: {
+        pfx: await readFile(resolveTlsPath(tls.pfxPath)),
+        ...(tls.passphrase ? { passphrase: tls.passphrase } : {}),
+      },
+    });
+  }
+  if (!tls.certPath || !tls.keyPath) throw new Error('mTLS PEM cert/key paths are missing');
+  return new Agent({
+    connect: {
+      cert: await readFile(resolveTlsPath(tls.certPath)),
+      key: await readFile(resolveTlsPath(tls.keyPath)),
+      ...(tls.caPath ? { ca: await readFile(resolveTlsPath(tls.caPath)) } : {}),
+      ...(tls.passphrase ? { passphrase: tls.passphrase } : {}),
+    },
+  });
+}
+
 async function runRequest(
   context: vscode.ExtensionContext,
   req: ParsedRequest,
   envManager: EnvManager,
+  authManager: AuthManager,
+  cookieManager: CookieManager,
 ): Promise<void> {
   // Chain stage FIRST: resolve `{{name.response…}}` / capture references
   // against the run store before environment substitution. Unresolved
@@ -1031,10 +1136,38 @@ async function runRequest(
     vscode.window.showErrorMessage(`Reqit: unresolved variables (${envManager.active}): ${names}`);
     return;
   }
+  let authHeaders: Record<string, string> = {};
+  let authQuery: Record<string, string> = {};
+  let authTls: TlsMaterial | undefined;
+  let authSecretValues: string[] = [];
+  const authName = req.directives['auth'];
+  if (authName) {
+    try {
+      const auth = await authManager.buildAuth(authName);
+      authHeaders = auth.resolved.headers;
+      authQuery = auth.resolved.query;
+      authTls = auth.resolved.tls;
+      authSecretValues = auth.secretValues;
+    } catch (err) {
+      vscode.window.showErrorMessage(
+        `Reqit: auth '${authName}' failed — ${(err as Error).message ?? String(err)}`,
+      );
+      return;
+    }
+  }
+  const requestHeaders = Object.fromEntries(
+    substituted.headers.map((header) => [header.name, header.value]),
+  );
+  const mergedHeaders = { ...authHeaders, ...requestHeaders };
+  if (!Object.keys(mergedHeaders).some((name) => name.toLowerCase() === 'cookie')) {
+    const cookie = cookieManager.cookieHeader(substituted.url);
+    if (cookie) mergedHeaders.Cookie = cookie;
+  }
+  const requestUrl = mergeQuery(substituted.url, authQuery);
   const requestForUndici: ParsedRequest = {
     ...req,
-    url: substituted.url,
-    headers: substituted.headers,
+    url: requestUrl,
+    headers: Object.entries(mergedHeaders).map(([name, value]) => ({ name, value })),
     body: substituted.body,
   };
   // Compute the redaction set BEFORE the first fallible step whose error
@@ -1056,7 +1189,7 @@ async function runRequest(
   // template nor the component as a substring) and chained expansions, with
   // bounded growth for hostile self-referencing templates.
   const renderClosure = deriveSecretVariants(
-    [...chained.resolvedSecrets, ...secretValues],
+    [...chained.resolvedSecrets, ...secretValues, ...authSecretValues],
     substituted.injected,
   );
   const renderSecrets = renderClosure.variants;
@@ -1068,7 +1201,7 @@ async function runRequest(
   // unreconcilable request. With zero secret candidates the closure provably
   // contributes nothing and legitimate huge templated bodies keep working.
   if (
-    (chained.resolvedSecrets.length > 0 || secretValues.length > 0) &&
+    (chained.resolvedSecrets.length > 0 || secretValues.length > 0 || authSecretValues.length > 0) &&
     (substituted.injectedOverflow || renderClosure.truncated)
   ) {
     vscode.window.showErrorMessage(
@@ -1108,6 +1241,15 @@ async function runRequest(
 
   // Dynamic import — keeps activation cheap and avoids bundling undici into the activation path.
   const { request } = await import('undici');
+  let dispatcher: import('undici').Dispatcher | undefined;
+  try {
+    dispatcher = await buildTlsAgent(authTls);
+  } catch (err) {
+    vscode.window.showErrorMessage(
+      `Reqit: mTLS configuration failed — ${(err as Error).message ?? String(err)}`,
+    );
+    return;
+  }
   const started = Date.now();
   // Register the session BEFORE the first byte arrives so `Stop stream`
   // can also cancel a request hanging on response headers (the SSE stop
@@ -1119,6 +1261,7 @@ async function runRequest(
       headers: opts.headers,
       body: opts.body,
       signal: stream.signal,
+      ...(dispatcher ? { dispatcher } : {}),
     });
     const responseHeaders: Record<string, string> = Object.fromEntries(
       Object.entries(res.headers).map(([k, v]) => [
@@ -1126,6 +1269,14 @@ async function runRequest(
         Array.isArray(v) ? v.join(', ') : String(v ?? ''),
       ]),
     );
+    const setCookieHeaders = Array.isArray(res.headers['set-cookie'])
+      ? res.headers['set-cookie'] as string[]
+      : typeof res.headers['set-cookie'] === 'string'
+        ? [res.headers['set-cookie']]
+        : [];
+    if (setCookieHeaders.length > 0) {
+      await cookieManager.storeResponse(opts.url, setCookieHeaders);
+    }
     // Recorded request bodies are scrubbed with the SAME redaction set the
     // render echo uses (issue #47 review F1-R3): the store outlives the
     // current environment, so `{{name.request.body.$…}}` must never be able
