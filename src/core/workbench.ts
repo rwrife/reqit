@@ -280,3 +280,47 @@ export function parseWorkbenchRequest(source: string, requestLineIndex = 0): Wor
   );
   return req ? requestToWorkbench(req) : null;
 }
+
+/**
+ * Replace one request's editable fields while retaining comments/directives
+ * that the workbench does not understand. This is a range-based, loss-reporting
+ * friendly edit: unsupported text is never reinterpreted as a body field.
+ */
+export function applyWorkbenchRequestToSource(
+  source: string,
+  requestLineIndex: number,
+  model: WorkbenchRequest,
+): string {
+  const parsed = parseHttpFile(source);
+  const req = parsed.requests.find((candidate) => candidate.requestLineIndex === requestLineIndex);
+  if (!req) throw new Error(`request not found at line ${requestLineIndex}`);
+
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const prefix: string[] = [];
+  for (let i = req.startLine; i < req.requestLineIndex; i++) {
+    const line = lines[i];
+    if (line.trimStart().startsWith('#') || line.trimStart().startsWith('//')) prefix.push(line);
+  }
+
+  const preserved: string[] = [];
+  for (let i = req.requestLineIndex + 1; i < req.endLine; i++) {
+    const line = lines[i];
+    if (line.trimStart().startsWith('#') || line.trimStart().startsWith('//')) {
+      const stripped = line.trimStart().replace(/^(#|\/\/)\s*/, '');
+      if (!/^@(test|capture)\b/.test(stripped)) preserved.push(line);
+    }
+  }
+
+  const rendered = serializeWorkbenchRequest(model).replace(/\n+$/, '').split('\n');
+  const replacement = [...prefix, ...rendered];
+  for (const line of preserved) {
+    if (!replacement.includes(line)) replacement.push(line);
+  }
+
+  const output = [
+    ...lines.slice(0, req.requestLineIndex),
+    ...replacement,
+    ...lines.slice(req.endLine),
+  ];
+  return `${output.join('\n').replace(/\n+$/, '')}\n`;
+}
