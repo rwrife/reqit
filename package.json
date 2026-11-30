@@ -167,6 +167,24 @@
         "icon": "$(book)"
       },
       {
+        "command": "reqit.renameCollectionFolder",
+        "title": "Reqit: Rename Collection Folder",
+        "category": "Reqit",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "reqit.duplicateCollectionFolder",
+        "title": "Reqit: Duplicate Collection Folder",
+        "category": "Reqit",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "reqit.deleteCollectionFolder",
+        "title": "Reqit: Delete Collection Folder",
+        "category": "Reqit",
+        "icon": "$(trash)"
+      },
+      {
         "command": "reqit.addRequest",
         "title": "Reqit: Add Request to File",
         "category": "Reqit",
@@ -341,6 +359,21 @@
           "command": "reqit.createCollectionNotes",
           "when": "view == reqit.requests && viewItem == reqit.folder",
           "group": "inline"
+        },
+        {
+          "command": "reqit.renameCollectionFolder",
+          "when": "view == reqit.requests && viewItem == reqit.folder",
+          "group": "navigation"
+        },
+        {
+          "command": "reqit.duplicateCollectionFolder",
+          "when": "view == reqit.requests && viewItem == reqit.folder",
+          "group": "navigation"
+        },
+        {
+          "command": "reqit.deleteCollectionFolder",
+          "when": "view == reqit.requests && viewItem == reqit.folder",
+          "group": "navigation"
         },
         {
           "command": "reqit.addRequest",
