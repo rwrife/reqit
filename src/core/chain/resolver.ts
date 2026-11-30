@@ -17,6 +17,7 @@
  */
 
 import { z } from 'zod';
+import { DEFAULT_RESOURCE_LIMITS } from '../resourceLimits.js';
 
 import { parseJsonPath, queryJsonPath } from './jsonpath.js';
 
@@ -384,6 +385,12 @@ export function createChainStore(): ChainStore {
   const requests = new Map<string, ChainRequestRecord>();
   const responses = new Map<string, ChainResponseRecord>();
   const captures = new Map<string, StoredCapture>();
+  const evictOldest = (map: Map<string, unknown>): void => {
+    if (map.size >= DEFAULT_RESOURCE_LIMITS.localHistoryEntries) {
+      const oldest = map.keys().next().value;
+      if (typeof oldest === 'string') map.delete(oldest);
+    }
+  };
   // Rejected-but-evaluated SECRET captures (issue #47 review S4/L1). The
   // exchange response IS recorded even when the capture store rejects the
   // name, so the value can return via a direct response reference; we keep
@@ -399,9 +406,11 @@ export function createChainStore(): ChainStore {
   };
   return {
     recordRequest(name, record) {
+      evictOldest(requests);
       requests.set(name, { body: record.body });
     },
     recordResponse(name, record) {
+      evictOldest(responses);
       // Copy defensively so later caller mutations cannot rewrite history.
       responses.set(name, {
         status: record.status,

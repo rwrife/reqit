@@ -1,3 +1,5 @@
+import { DEFAULT_RESOURCE_LIMITS } from '../resourceLimits.js';
+
 /**
  * Pure SSE transport driver. Turns an async iterable of decoded string chunks
  * (as produced by, e.g., undici's `body.setEncoding('utf-8')` or a Node
@@ -299,6 +301,9 @@ export async function runSseTransport(
   options: SseTransportOptions,
 ): Promise<SseTransportResult> {
   const now = options.now ?? Date.now;
+  const maxEvents = options.maxEvents ?? DEFAULT_RESOURCE_LIMITS.sseMaxEvents;
+  const maxDurationMs = options.maxDurationMs ?? DEFAULT_RESOURCE_LIMITS.sseMaxDurationMs;
+  const idleMs = options.idleMs ?? DEFAULT_RESOURCE_LIMITS.sseIdleTimeoutMs;
   const startedAt = now();
   const reconnect: SseReconnectState = options.reconnect ?? {
     lastEventId: undefined,
@@ -322,13 +327,10 @@ export async function runSseTransport(
       // Check time/abort caps between events so a chunk that carried
       // multiple frames doesn't blast past a stop condition.
       if (options.signal?.aborted) return 'aborted';
-      if (
-        options.maxDurationMs !== undefined &&
-        now() - startedAt >= options.maxDurationMs
-      ) {
+      if (now() - startedAt >= maxDurationMs) {
         return 'max-duration';
       }
-      if (options.idleMs !== undefined && now() - lastEventAt >= options.idleMs) {
+      if (now() - lastEventAt >= idleMs) {
         return 'idle-timeout';
       }
 
@@ -349,7 +351,7 @@ export async function runSseTransport(
         const r = gate.test(event);
         if (r.matched) return 'until-matched';
       }
-      if (options.maxEvents !== undefined && eventCount >= options.maxEvents) {
+      if (eventCount >= maxEvents) {
         return 'max-events';
       }
       if (options.signal?.aborted) return 'aborted';

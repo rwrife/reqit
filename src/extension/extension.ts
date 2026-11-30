@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { HTTP_METHODS, parseHttpFile, type ParsedRequest } from '../core/parser.js';
 import { toUndiciRequest } from '../core/request.js';
+import { readTextWithByteLimit, DEFAULT_RESOURCE_LIMITS } from '../core/resourceLimits.js';
 import { substituteRequest } from '../core/substitute.js';
 import {
   createChainStore,
@@ -1170,7 +1171,10 @@ async function runRequest(
       );
       return;
     }
-    const bodyText = await res.body.text();
+    const bodyText = await readTextWithByteLimit(
+      res.body as AsyncIterable<Uint8Array | string>,
+      DEFAULT_RESOURCE_LIMITS.responseBodyBytes,
+    );
     const elapsedMs = Date.now() - started;
     const exchangeRecord = recordChainExchange(chainStore, chainName, req.captures, recordedBody, {
       received: true,

@@ -52,6 +52,14 @@ jobs:
         if: steps.pkg.outputs.has_pkg == 'true'
         run: npm run footprint:ci
 
+      - name: Enforce 1,000-request performance budgets
+        if: steps.pkg.outputs.has_pkg == 'true'
+        run: npm run performance:ci
+
+      - name: Review runtime dependencies
+        if: steps.pkg.outputs.has_pkg == 'true'
+        run: npm run dependencies:review
+
       - name: Upload VSIX artifact
         if: steps.pkg.outputs.has_pkg == 'true'
         uses: actions/upload-artifact@v4
@@ -66,6 +74,22 @@ jobs:
         with:
           name: reqit-footprint
           path: artifacts/footprint.json
+          if-no-files-found: error
+
+      - name: Upload performance artifact
+        if: steps.pkg.outputs.has_pkg == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reqit-performance
+          path: artifacts/performance.json
+          if-no-files-found: error
+
+      - name: Upload dependency review artifact
+        if: steps.pkg.outputs.has_pkg == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reqit-dependency-review
+          path: artifacts/dependency-review.json
           if-no-files-found: error
 
       - name: No package.json yet — skipping

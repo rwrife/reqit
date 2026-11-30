@@ -21,6 +21,21 @@ Non-negotiable boundaries:
 
 See [ADR 0001](./docs/adr/0001-local-first-postman-class-architecture.md), the [local data contract and threat model](./docs/security/local-data-and-threat-model.md), and the [performance and footprint budgets](./docs/performance-budgets.md).
 
+## Measured footprint
+
+Release size and dependency measurements are reproducible CI artifacts, not marketing estimates. The checked-in 2026-09-02 baseline was measured from commit `6168569b514d93bc31695a713c7c9743c551d1b5` with Node `22.11.0`:
+
+| Metric | Measured result | Hard ceiling |
+| --- | ---: | ---: |
+| Compressed VSIX | 791,596 bytes | 2.00 MiB |
+| Installed VSIX content | 3,641,676 bytes | 6.00 MiB |
+| Extension JavaScript | 1,272,780 bytes | 2.00 MiB |
+| Direct runtime dependencies | 5 | 8 |
+| Production dependency nodes | 9 | 25 |
+| Source maps in release package | 2,308,781-byte development artifact; 0 in release | 0 |
+
+CI also gates a 1,000-request parser/index/search fixture: 750 ms initial index, 100 ms incremental refresh, and 50 ms search. The checked-in footprint artifact, current VSIX, performance samples, and dependency-review report are uploaded by the package workflow. CLI/MCP, activation, and idle-memory numbers remain explicitly unmeasured until their packages and dedicated host harnesses exist.
+
 ## Why
 
 The existing landscape of VS Code REST extensions handles `GET /api/users` great and falls apart the moment you need:

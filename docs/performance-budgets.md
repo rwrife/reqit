@@ -2,7 +2,7 @@
 
 **Status:** Normative ceilings; enforcement tracked by [#62](https://github.com/rwrife/reqit/issues/62)
 
-**Current automated gate:** `npm run footprint:ci` in `.github/workflows/package.yml` enforces VSIX size, installed payload size, extension JS size, release source-map exclusion, and runtime dependency-count ceilings/regression checks. Relative baseline regressions are applied only when Node/npm fingerprints match the checked-in baseline; otherwise the gate still enforces hard ceilings and records measurements. Startup/memory/indexing harnesses remain pending in #62.
+**Current automated gate:** `npm run footprint:ci` enforces VSIX size, installed payload size, extension JS size, release source-map exclusion, and runtime dependency-count ceilings/regression checks. `npm run performance:ci` runs a reproducible 1,000-request parser/index/search fixture and fails the documented index, incremental-refresh, and search ceilings; VS Code activation and idle-memory measurements remain platform-host harnesses. `npm run dependencies:review` rejects native modules, install scripts, telemetry packages, missing license metadata, and unapproved license families. Results are uploaded as CI artifacts.
 
 **Established:** 2026-09-02
 
