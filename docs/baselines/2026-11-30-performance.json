@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "status": "local-preliminary",
+  "measuredAtUtc": "2026-11-30T16:40:17.176Z",
+  "environment": {
+    "os": "win32",
+    "architecture": "arm64",
+    "nodeVersion": "26.13.0",
+    "warmups": 5,
+    "measuredIterations": 30
+  },
+  "fixture": {
+    "requests": 1000,
+    "sourceBytes": 74779
+  },
+  "measurements": {
+    "initialIndexMs": 1.1913,
+    "incrementalRefreshMs": 0.733,
+    "searchMs": 0.7846,
+    "cliColdHelpMs": null,
+    "mcpColdInitializeMs": null,
+    "idleMemoryMiB": null,
+    "backgroundProcesses": 0,
+    "idleNetworkRequests": 0
+  },
+  "commands": [
+    "npm ci --no-audit --no-fund",
+    "npm run build",
+    "npm run performance:ci"
+  ]
+}

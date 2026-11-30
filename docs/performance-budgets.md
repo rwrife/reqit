@@ -82,6 +82,8 @@ The final issue #54 candidate packages to 792,456 bytes compressed (860 bytes / 
 
 The baseline is descriptive; the ceiling table is normative. Missing harnesses do not weaken a numeric limit.
 
+A reproducible 1,000-request parser fixture is checked in as [`baselines/2026-11-30-performance.json`](./baselines/2026-11-30-performance.json). It records local preliminary samples plus the 30-iteration command. Fingerprint-mismatched hosts skip relative baseline comparison and still enforce the hard ceilings; only a dedicated pinned Linux/VS Code host may publish a normative activation or memory baseline.
+
 ## CI gate design for #62
 
 1. Build/package once and emit a machine-readable `footprint.json` containing every metric, environment, and artifact hash.
