@@ -16,14 +16,21 @@ export class ResponseBodyLimitError extends Error {
 }
 
 export async function readTextWithByteLimit(
-  body: AsyncIterable<Uint8Array | string>,
+  body: AsyncIterable<Uint8Array | string> | { text: () => Promise<string> },
   limitBytes = DEFAULT_RESOURCE_LIMITS.responseBodyBytes,
 ): Promise<string> {
+  if (typeof (body as { text?: unknown }).text === 'function') {
+    const text = await (body as { text: () => Promise<string> }).text();
+    const bytes = new TextEncoder().encode(text).byteLength;
+    if (bytes > limitBytes) throw new ResponseBodyLimitError(limitBytes);
+    return text;
+  }
+
   const decoder = new TextDecoder();
   let bytes = 0;
   const chunks: string[] = [];
 
-  for await (const chunk of body) {
+  for await (const chunk of body as AsyncIterable<Uint8Array | string>) {
     const bytesChunk = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
     bytes += bytesChunk.byteLength;
     if (bytes > limitBytes) {

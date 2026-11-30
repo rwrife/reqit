@@ -12,6 +12,12 @@ async function* chunks(...values: Array<Uint8Array | string>) {
 }
 
 describe('resource limits', () => {
+  it('supports response adapters that expose text()', async () => {
+    await expect(
+      readTextWithByteLimit({ text: async () => 'response body' }, 100),
+    ).resolves.toBe('response body');
+  });
+
   it('rejects a response body above the byte ceiling', async () => {
     await expect(
       readTextWithByteLimit(chunks('small', 'x'.repeat(20)), 16),
