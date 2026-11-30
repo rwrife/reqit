@@ -52,6 +52,7 @@
   "activationEvents": [
     "onLanguage:http",
     "onLanguage:grpc",
+    "onCommand:reqit.openWorkbench",
     "onCommand:reqit.initWorkspace",
     "onCommand:reqit.importFromCurl",
     "onCommand:reqit.importFromOpenApi",
@@ -123,6 +124,11 @@
       {
         "command": "reqit.sendRequest",
         "title": "Reqit: Send Request",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.openWorkbench",
+        "title": "Reqit: Open Request Workbench",
         "category": "Reqit"
       },
       {
