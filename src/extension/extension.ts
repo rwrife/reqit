@@ -844,7 +844,6 @@ export function activate(context: vscode.ExtensionContext): void {
         const output = await runHttpFile(doc.getText(), {
           resolve,
           secretValues,
-          store: chainStore,
           send: async (options) => {
             const response = await request(options.url, {
               method: options.method,

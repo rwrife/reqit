@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseHttpFile, type ParsedRequest } from './parser.js';
 import { toUndiciRequest, type UndiciRequestOptions } from './request.js';
 import { substituteRequest } from './substitute.js';
+import { buildResponseContext, evaluateAssertion } from './assertions.js';
 import {
   createChainStore,
   prepareChainSend,
@@ -34,6 +35,7 @@ export interface HttpRunResult {
   responseBody?: string;
   responseHeaders?: Record<string, string>;
   captureDiagnostics: string[];
+  assertionFailures?: string[];
 }
 
 export interface RunHttpFileOptions {
@@ -183,18 +185,42 @@ export async function runHttpFile(
           redactSecretText(value, responseSecrets),
         ]),
       );
+      const assertionFailures = request.tests.flatMap((expression) => {
+        const assertion = evaluateAssertion(
+          expression,
+          buildResponseContext({
+            status: response.status,
+            statusText: '',
+            headers: response.headers,
+            body: response.body,
+            durationMs: elapsedMs,
+          }),
+        );
+        if (assertion.passed) return [];
+        const detail = assertion.error ?? 'expression evaluated to a falsy value';
+        return [redactSecretText(`${expression}: ${detail}`, responseSecrets)];
+      });
       results.push({
         requestIndex: index,
         ...(chainName !== undefined ? { name: chainName } : {}),
         method: request.method,
-        ok: true,
+        ok: assertionFailures.length === 0,
         status: response.status,
         elapsedMs,
         url: redactSecretText(undiciRequest.url, responseSecrets),
         responseBody: safeBody,
         responseHeaders: safeHeaders,
         captureDiagnostics: capture.diagnostics,
+        ...(assertionFailures.length > 0
+          ? {
+              error: `Assertion failed: ${assertionFailures.join('; ')}`,
+              assertionFailures,
+            }
+          : {}),
       });
+      if (assertionFailures.length > 0) {
+        return { ok: false, results, diagnostics };
+      }
     } catch (err) {
       recordChainExchange(store, chainName, request.captures, undiciRequest.body ?? '', {
         received: false,

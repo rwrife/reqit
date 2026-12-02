@@ -57,6 +57,20 @@ describe('HTTP file runner', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('fails the run and reports a failed request assertion', async () => {
+    const output = await runHttpFile(
+      ['# @test status === 201', 'GET https://api.test/status'].join('\n'),
+      {
+        resolve: () => undefined,
+        send: vi.fn().mockResolvedValue({ status: 200, headers: {}, body: '' }),
+      },
+    );
+
+    expect(output.ok).toBe(false);
+    expect(output.results[0]?.ok).toBe(false);
+    expect(output.results[0]?.error).toContain('status === 201');
+  });
+
   it('redacts secret capture values from run output', async () => {
     const output = await runHttpFile(
       [
