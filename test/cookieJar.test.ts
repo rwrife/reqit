@@ -24,6 +24,28 @@ describe('CookieJar', () => {
     expect(jar.getCookieHeader('http://api.example.com/', 1_700_000_000_000)).toBeUndefined();
   });
 
+  it('rejects public-suffix domains but allows a registrable parent domain', () => {
+    expect(parseSetCookie('https://api.example.com/', 'sid=x; Domain=com')).toBeUndefined();
+    expect(parseSetCookie('https://api.example.co.uk/', 'sid=x; Domain=co.uk')).toBeUndefined();
+    expect(parseSetCookie('https://ryrife.github.io/', 'sid=x; Domain=github.io')).toBeUndefined();
+    expect(parseSetCookie('https://api.example.com/', 'sid=x; Domain=example.com')?.hostOnly).toBe(false);
+  });
+
+  it('treats previously stored cookies without scope metadata as host-only', () => {
+    const jar = new CookieJar([{
+      name: 'legacy',
+      value: 'secret',
+      domain: 'example.com',
+      path: '/',
+      secure: false,
+      httpOnly: false,
+      createdAtMs: 1,
+    }]);
+
+    expect(jar.getCookieHeader('https://api.example.com/')).toBeUndefined();
+    expect(jar.getCookieHeader('https://example.com/')).toBe('legacy=secret');
+  });
+
   it('expires and prunes cookies', () => {
     const jar = new CookieJar();
     jar.set({

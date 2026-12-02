@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { getDomain } from 'tldts';
 
 export const cookieSchema = z.object({
   name: z.string().min(1).max(256),
   value: z.string().max(8192),
   domain: z.string().min(1).max(253),
+  hostOnly: z.boolean().default(true),
   path: z.string().min(1).max(2048).default('/'),
   expiresAtMs: z.number().finite().nonnegative().optional(),
   secure: z.boolean().default(false),
@@ -59,6 +61,7 @@ export function parseSetCookie(url: string, setCookie: string, nowMs = Date.now(
   if (value.length > COOKIE_JAR_MAX_VALUE_LENGTH) return undefined;
 
   let domain = normalizeDomain(parsedUrl.hostname);
+  let hostOnly = true;
   let path = '/';
   let expiresAtMs: number | undefined;
   let secure = false;
@@ -75,7 +78,9 @@ export function parseSetCookie(url: string, setCookie: string, nowMs = Date.now(
       if (!requestedDomain || (host !== requestedDomain && !host.endsWith(`.${requestedDomain}`))) {
         return undefined;
       }
+      if (getDomain(requestedDomain, { allowPrivateDomains: true }) === null) return undefined;
       domain = requestedDomain;
+      hostOnly = false;
     } else if (rawName === 'path' && rawValue) {
       path = rawValue.startsWith('/') ? rawValue : `/${rawValue}`;
     } else if (rawName === 'expires' && rawValue) {
@@ -101,6 +106,7 @@ export function parseSetCookie(url: string, setCookie: string, nowMs = Date.now(
     name,
     value,
     domain,
+    hostOnly,
     path,
     ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
     secure,
@@ -115,7 +121,7 @@ export class CookieJar {
   private cookies = new Map<string, Cookie>();
 
   constructor(
-    initial: readonly Cookie[] = [],
+    initial: readonly z.input<typeof cookieSchema>[] = [],
     private readonly maxCookies = COOKIE_JAR_MAX_COOKIES,
   ) {
     for (const cookie of initial) {
@@ -135,12 +141,13 @@ export class CookieJar {
       );
   }
 
-  set(cookie: Cookie, nowMs = Date.now()): void {
-    if (cookie.expiresAtMs !== undefined && cookie.expiresAtMs <= nowMs) {
-      this.cookies.delete(stableCookieKey(cookie));
+  set(cookie: z.input<typeof cookieSchema>, nowMs = Date.now()): void {
+    const parsed = cookieSchema.parse(cookie);
+    if (parsed.expiresAtMs !== undefined && parsed.expiresAtMs <= nowMs) {
+      this.cookies.delete(stableCookieKey(parsed));
       return;
     }
-    this.cookies.set(stableCookieKey(cookie), cookie);
+    this.cookies.set(stableCookieKey(parsed), parsed);
     this.prune(nowMs);
   }
 
@@ -161,7 +168,9 @@ export class CookieJar {
     }
     const cookies = [...this.cookies.values()]
       .filter((cookie) =>
-        domainMatches(parsed.hostname, cookie.domain) &&
+        (cookie.hostOnly
+          ? normalizeDomain(parsed.hostname) === normalizeDomain(cookie.domain)
+          : domainMatches(parsed.hostname, cookie.domain)) &&
         pathMatches(parsed.pathname || '/', cookie.path) &&
         (!cookie.secure || parsed.protocol === 'https:' || parsed.protocol === 'wss:')
       )
