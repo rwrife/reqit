@@ -34,6 +34,11 @@ import { initWorkspace } from './initWorkspace.js';
 import { createHttpFile } from './createHttpFile.js';
 import { createRequestFolder } from './createRequestFolder.js';
 import { createCollectionNotes } from './createCollectionNotes.js';
+import {
+  deleteCollectionFolder,
+  duplicateCollectionFolder,
+  renameCollectionFolder,
+} from './collectionFolderOperations.js';
 import { importFromCurlCommand } from './importCurl.js';
 import { importFromPostmanCommand } from './importPostman.js';
 import { importFromOpenApiCommand } from './importOpenapi.js';
@@ -118,6 +123,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const treeProvider = new RequestsTreeProvider();
   const treeView = vscode.window.createTreeView('reqit.requests', {
     treeDataProvider: treeProvider,
+    dragAndDropController: treeProvider,
     showCollapseAll: true,
   });
   context.subscriptions.push(treeView);
@@ -279,6 +285,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('reqit.createHttpFile', (node?: unknown) => createHttpFile(treeProvider, node)),
     vscode.commands.registerCommand('reqit.createRequestFolder', (node?: unknown) => createRequestFolder(treeProvider, node)),
     vscode.commands.registerCommand('reqit.createCollectionNotes', (node?: unknown) => createCollectionNotes(treeProvider, node)),
+    vscode.commands.registerCommand('reqit.renameCollectionFolder', (node?: unknown) => renameCollectionFolder(treeProvider, node)),
+    vscode.commands.registerCommand('reqit.duplicateCollectionFolder', (node?: unknown) => duplicateCollectionFolder(treeProvider, node)),
+    vscode.commands.registerCommand('reqit.deleteCollectionFolder', (node?: unknown) => deleteCollectionFolder(treeProvider, node)),
     vscode.commands.registerCommand('reqit.initWorkspace', async () => {
       await initWorkspace();
       treeProvider.refresh();

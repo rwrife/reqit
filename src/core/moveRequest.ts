@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parseHttpFile, type ParsedRequest } from './parser.js';
+import { planDeleteRequest } from './deleteRequest.js';
 
 /** Swap one named HTTP section with its adjacent named section in an undoable text edit. */
 export function planMoveRequest(
@@ -46,4 +47,59 @@ export function planMoveRequest(
   const length = Math.max(selectedEnd, neighborEnd) - offset;
   // ponytail: only adjacent named sections; cross-file moves need a conflict-safe multi-file transaction.
   return { offset, length, text: direction === 'up' ? selectedBytes + neighborBytes : neighborBytes + selectedBytes };
+}
+
+/**
+ * Plan a named request move from one HTTP file to another. The source edit
+ * deletes only the selected section and the destination edit appends the
+ * complete section, preserving reviewable canonical file bytes.
+ */
+export function planMoveRequestToFile(
+  source: string,
+  destination: string,
+  selected: ParsedRequest,
+  sectionHash: string | undefined,
+): { sourceOffset: number; sourceLength: number; destinationOffset: number; destinationText: string } | null {
+  if (
+    source.length > 1_048_576 ||
+    destination.length > 1_048_576 ||
+    source.includes('\0') ||
+    destination.includes('\0') ||
+    !selected.name ||
+    !/^[0-9a-f]{64}$/.test(sectionHash ?? '')
+  ) return null;
+
+  const selectedSource = planDeleteRequest(source, selected, sectionHash);
+  if (!selectedSource) return null;
+  const requests = parseHttpFile(source).requests;
+  const current = requests.find((request) => request.requestLineIndex === selected.requestLineIndex);
+  if (!current || current.name !== selected.name ||
+      current.method !== selected.method || current.url !== selected.url ||
+      current.body !== selected.body ||
+      JSON.stringify(current.headers) !== JSON.stringify(selected.headers)) return null;
+
+  const separators = [...source.matchAll(/^###[^\r\n]*(?:\r\n|\n|$)/gm)];
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === '\n') lineStarts.push(i + 1);
+  const sectionIndex = separators.findIndex((match) =>
+    match.index === lineStarts[selected.startLine - 1]);
+  if (sectionIndex < 0) return null;
+  const sectionStart = separators[sectionIndex].index;
+  const sectionEnd = separators[sectionIndex + 1]?.index ?? source.length;
+  const sectionBytes = source.slice(sectionStart, sectionEnd);
+  if (!sectionBytes.endsWith('\n') ||
+      createHash('sha256').update(sectionBytes).digest('hex') !== sectionHash) return null;
+
+  let destinationText = sectionBytes;
+  if (destination.length > 0 && !destination.endsWith('\n')) destinationText = `\n${destinationText}`;
+  if (destination.length > 0 && destination.endsWith('\n') && !destination.endsWith('\n\n')) {
+    destinationText = `\n${destinationText}`;
+  }
+  if (!destinationText.endsWith('\n')) destinationText += '\n';
+  return {
+    sourceOffset: selectedSource.offset,
+    sourceLength: selectedSource.length,
+    destinationOffset: destination.length,
+    destinationText,
+  };
 }

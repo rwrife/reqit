@@ -4,6 +4,7 @@ import { HTTP_METHODS, parseHttpFile, type ParsedRequest } from '../core/parser.
 import { parseGrpcFile, type ParsedGrpcRequestWithRange } from '../core/grpc.js';
 import { parseTagList } from '../core/tags.js';
 import { hashRequestSections } from '../core/deleteRequest.js';
+import { planMoveRequestToFile } from '../core/moveRequest.js';
 
 /**
  * Tree view backing "Reqit Requests".
@@ -32,6 +33,8 @@ export interface RecentRequestAnchor {
 export const REQUEST_TEXT_SEARCH_MAX_SOURCE_LENGTH = 1_048_576;
 
 export class RequestsTreeProvider implements vscode.TreeDataProvider<RequestsNode> {
+  readonly dragMimeTypes = ['application/vnd.code.tree.reqit.requests'];
+  readonly dropMimeTypes = ['application/vnd.code.tree.reqit.requests'];
   private readonly _onDidChange = new vscode.EventEmitter<RequestsNode | undefined>();
   readonly onDidChangeTreeData = this._onDidChange.event;
 
@@ -219,6 +222,95 @@ export class RequestsTreeProvider implements vscode.TreeDataProvider<RequestsNod
 
   refresh(): void {
     this._onDidChange.fire(undefined);
+  }
+
+  handleDrag(
+    source: readonly RequestsNode[],
+    dataTransfer: vscode.DataTransfer,
+  ): void {
+    const request = source.find((node) => node.kind === 'request');
+    if (!request || request.kind !== 'request') return;
+    dataTransfer.set(
+      'application/vnd.code.tree.reqit.requests',
+      new vscode.DataTransferItem(JSON.stringify({
+        kind: 'request',
+        uri: request.uri.toString(),
+        name: request.request.name,
+        requestLineIndex: request.request.requestLineIndex,
+        sectionHash: request.sectionHash,
+      })),
+    );
+  }
+
+  async handleDrop(
+    target: RequestsNode | undefined,
+    dataTransfer: vscode.DataTransfer,
+  ): Promise<void> {
+    if (!target || target.kind !== 'file' || !/\.http$/i.test(target.uri.path)) return;
+    const item = dataTransfer.get('application/vnd.code.tree.reqit.requests');
+    if (!item) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(String(item.value));
+    } catch {
+      return;
+    }
+    if (!payload || typeof payload !== 'object') return;
+    const drag = payload as {
+      kind?: unknown;
+      uri?: unknown;
+      requestLineIndex?: unknown;
+      sectionHash?: unknown;
+    };
+    if (drag.kind !== 'request' ||
+        typeof drag.uri !== 'string' ||
+        typeof drag.requestLineIndex !== 'number' ||
+        typeof drag.sectionHash !== 'string') return;
+    let sourceUri: vscode.Uri;
+    try {
+      sourceUri = vscode.Uri.parse(drag.uri);
+    } catch {
+      return;
+    }
+    if (sourceUri.toString() === target.uri.toString()) return;
+    try {
+      const approved = (vscode.workspace.workspaceFolders ?? []).some((folder) =>
+        sourceUri.scheme === folder.uri.scheme &&
+        sourceUri.authority === folder.uri.authority &&
+        sourceUri.path.startsWith(`${folder.uri.path.replace(/\/$/, '')}/.requests/`) &&
+        target.uri.scheme === folder.uri.scheme &&
+        target.uri.authority === folder.uri.authority &&
+        target.uri.path.startsWith(`${folder.uri.path.replace(/\/$/, '')}/.requests/`),
+      );
+      if (!approved) return;
+      const sourceDoc = await vscode.workspace.openTextDocument(sourceUri);
+      const destinationDoc = await vscode.workspace.openTextDocument(target.uri);
+      const sourceVersion = sourceDoc.version;
+      const destinationVersion = destinationDoc.version;
+      const sourceText = sourceDoc.getText();
+      const destinationText = destinationDoc.getText();
+      const parsed = parseHttpFile(sourceText);
+      const selected = parsed.requests.find((request) =>
+        request.requestLineIndex === drag.requestLineIndex);
+      if (!selected) return;
+      const plan = planMoveRequestToFile(
+        sourceText,
+        destinationText,
+        selected,
+        drag.sectionHash,
+      );
+      if (!plan) return;
+      if (sourceDoc.version !== sourceVersion || destinationDoc.version !== destinationVersion) return;
+      const edit = new vscode.WorkspaceEdit();
+      const sourceStart = sourceDoc.positionAt(plan.sourceOffset);
+      const sourceEnd = sourceDoc.positionAt(plan.sourceOffset + plan.sourceLength);
+      edit.delete(sourceUri, new vscode.Range(sourceStart.line, sourceStart.character, sourceEnd.line, sourceEnd.character));
+      edit.insert(target.uri, destinationDoc.positionAt(plan.destinationOffset), plan.destinationText);
+      if (!await vscode.workspace.applyEdit(edit)) return;
+      this.refresh();
+    } catch {
+      vscode.window.showWarningMessage('Reqit: request was not moved; the source or destination changed.');
+    }
   }
 
   isRequestNode(node: unknown): node is Extract<RequestsNode, { kind: 'request' }> {
