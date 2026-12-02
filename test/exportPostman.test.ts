@@ -32,6 +32,35 @@ describe('exportToPostmanCollection', () => {
     expect(result.requestsWritten).toBe(1);
     expect(JSON.stringify(result.collection)).toContain('List users');
     expect(result.json).toBe(result.json.trimEnd() + '\n');
+    const item = (result.collection.item as Array<{ item: Array<{ event: Array<{ script: { exec: string[] } }> }> }>)[0]?.item[0];
+    expect(item?.event[0]?.script.exec.join('\n')).toContain('pm.expect((response.status === 200)).to.be.ok');
+  });
+
+  it('reports unresolved auth profiles instead of exporting empty inherited auth', () => {
+    const result = exportToPostmanCollection([
+      {
+        path: 'secure.http',
+        kind: 'http',
+        requests: [
+          {
+            method: 'GET',
+            url: 'https://api.example.com/private',
+            headers: [],
+            body: '',
+            directives: { auth: 'production' },
+            tests: [],
+            captures: [],
+            requestLineIndex: 0,
+            startLine: 0,
+            endLine: 1,
+          },
+        ],
+      },
+    ]);
+
+    const item = (result.collection.item as Array<{ item: Array<{ request: Record<string, unknown> }> }>)[0]?.item[0];
+    expect(item?.request).not.toHaveProperty('auth');
+    expect(result.warnings[0]?.code).toBe('auth-profile-not-exported');
   });
 
   it('redacts secrets before building headers and URLs', () => {

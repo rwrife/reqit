@@ -12,6 +12,7 @@ export interface PostmanConversionWarning {
   code:
     | 'unsupported-kind'
     | 'unsupported-directive'
+    | 'auth-profile-not-exported'
     | 'unsupported-protocol'
     | 'secret-redacted'
     | 'invalid-request';
@@ -104,9 +105,6 @@ function toPostmanRequest(req: ParsedRequest, options: PostmanCollectionExportOp
   };
   if (body) request.body = body;
 
-  const authName = req.directives.auth?.trim();
-  if (authName) request.auth = { type: 'inherit' };
-
   const description = req.directives.description?.trim();
   if (description) request.description = description;
 
@@ -143,6 +141,15 @@ export function exportToPostmanCollection(
     const folderItems: Record<string, unknown>[] = [];
     for (const request of file.requests ?? []) {
       try {
+        if (request.directives.auth?.trim()) {
+          warnings.push({
+            path: file.path,
+            location: `${file.path}:${request.requestLineIndex + 1}`,
+            code: 'auth-profile-not-exported',
+            message: `Auth profile '${request.directives.auth.trim()}' was not exported because its credentials are not available in the request source.`,
+            remediation: 'Configure the equivalent authentication in Postman after import.',
+          });
+        }
         folderItems.push({
           name: request.name ?? `${request.method} ${request.url}`,
           request: toPostmanRequest(request, options),
@@ -200,7 +207,20 @@ function buildPostmanEvents(request: ParsedRequest): Record<string, unknown>[] {
       listen: 'test',
       script: {
         type: 'text/javascript',
-        exec: request.tests.map((test) => `pm.test(${JSON.stringify(test)}, function () { ${test} });`),
+        exec: request.tests.map((test) => [
+          `pm.test(${JSON.stringify(test)}, function () {`,
+          '  const headers = Object.fromEntries(pm.response.headers.all().map(({ key, value }) => [key.toLowerCase(), value]));',
+          '  const body = pm.response.text();',
+          '  let json;',
+          '  try { json = pm.response.json(); } catch {}',
+          '  const status = pm.response.code;',
+          '  const statusText = pm.response.status;',
+          '  const durationMs = pm.response.responseTime;',
+          '  const header = (name) => pm.response.headers.get(name) ?? "";',
+          '  const response = { status, statusText, headers, body, text: body, json, durationMs, header };',
+          `  pm.expect((${test})).to.be.ok;`,
+          '});',
+        ].join('\n')),
       },
     },
   ];
