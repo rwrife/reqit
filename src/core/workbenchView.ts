@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WorkbenchRequest } from './workbench.js';
 
 export const workbenchViewResponseSchema = z.object({
   status: z.number().int().nonnegative(),
@@ -8,6 +9,53 @@ export const workbenchViewResponseSchema = z.object({
 });
 
 export type WorkbenchViewResponse = z.infer<typeof workbenchViewResponseSchema>;
+
+export interface WorkbenchFormValues {
+  bodyType: string;
+  body: string;
+  authMode: WorkbenchRequest['auth']['mode'];
+  auth: string;
+}
+
+export function workbenchFormValues(model: WorkbenchRequest): WorkbenchFormValues {
+  const bodyType = model.body.type === 'raw' ? 'raw-' + model.body.format : model.body.type;
+  const body = model.body.type === 'raw'
+    ? model.body.value
+    : model.body.type === 'file'
+      ? model.body.path
+      : 'fields' in model.body
+        ? model.body.fields.map((field) => field.name + (field.value ? '=' + field.value : '')).join('\n')
+        : '';
+  let authFields: Array<[string, string]> = [];
+  switch (model.auth.mode) {
+    case 'basic':
+      authFields = [['username', model.auth.username], ['password', model.auth.password]];
+      break;
+    case 'bearer':
+    case 'jwt':
+      authFields = [['token', model.auth.token], ['scheme', model.auth.scheme ?? 'Bearer']];
+      break;
+    case 'api-key':
+      authFields = [['name', model.auth.name], ['value', model.auth.value], ['placement', model.auth.placement]];
+      break;
+    case 'oauth2':
+      authFields = [['profile', model.auth.profile]];
+      break;
+    case 'client-cert':
+      authFields = [
+        ['certificate', model.auth.certificate],
+        ['key', model.auth.key],
+        ...(model.auth.ca ? [['ca', model.auth.ca] as [string, string]] : []),
+      ];
+      break;
+  }
+  return {
+    bodyType,
+    body,
+    authMode: model.auth.mode,
+    auth: authFields.map(([name, value]) => name + '=' + value).join('\n'),
+  };
+}
 
 export const workbenchViewMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('workbench.send') }),
@@ -33,8 +81,38 @@ export function truncateWorkbenchResponseBody(body: string, maxBytes = 1_000_000
     out += char;
     bytes += size;
   }
-  return `${out}\n[Response truncated at ${maxBytes} bytes]`;
+
+   return `${out}\n[Response truncated at ${maxBytes} bytes]`;
 }
+
+export async function readBoundedWorkbenchResponseBody(
+    stream: AsyncIterable<Uint8Array>,
+    maxBytes = 1_000_000,
+  ): Promise<string> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+      throw new RangeError('maxBytes must be a non-negative safe integer');
+    }
+    const decoder = new TextDecoder();
+    let bytesRead = 0;
+    let body = '';
+    let truncated = false;
+    for await (const chunk of stream) {
+      const remaining = maxBytes - bytesRead;
+      if (remaining === 0) {
+        truncated = true;
+        break;
+      }
+      const accepted = chunk.subarray(0, remaining);
+      body += decoder.decode(accepted, { stream: true });
+      bytesRead += accepted.byteLength;
+      if (accepted.byteLength < chunk.byteLength) {
+        truncated = true;
+        break;
+      }
+    }
+    body += decoder.decode();
+    return truncated ? `${body}\n[Response truncated at ${maxBytes} bytes]` : body;
+  }
 
 function escapeHtml(value: string): string {
   return value
@@ -173,6 +251,10 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
         document.querySelector('#url').value=message.model.url;
         document.querySelector('#params').value=message.model.params.map(f=>f.name+(f.value?'='+f.value:'')).join('\\n');
         document.querySelector('#headers').value=message.model.headers.map(f=>f.name+(f.value?': '+f.value:'')).join('\\n');
+        document.querySelector('#body-type').value=message.form.bodyType;
+        document.querySelector('#body').value=message.form.body;
+        document.querySelector('#auth-mode').value=message.form.authMode;
+        document.querySelector('#auth').value=message.form.auth;
         document.querySelector('#source').value=message.source;
         document.querySelector('#scripts').value=(message.model.scripts||[]).join('\\n');
       }
