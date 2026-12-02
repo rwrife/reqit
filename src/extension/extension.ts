@@ -44,7 +44,8 @@ import { executeWorkbenchRequest } from '../core/workbenchExecution.js';
 import {
   buildWorkbenchHtml,
   parseWorkbenchViewMessage,
-  truncateWorkbenchResponseBody,
+  readBoundedWorkbenchResponseBody,
+  workbenchFormValues,
   workbenchViewResponseSchema,
 } from '../core/workbenchView.js';
 import { createCollectionNotes } from './createCollectionNotes.js';
@@ -1046,6 +1047,7 @@ async function openWorkbenchPanel(
     type: 'workbench.load',
     source: currentSource,
     model: currentModel,
+    form: workbenchFormValues(currentModel),
   });
 
   const applySourceEdit = async (model: WorkbenchRequest): Promise<void> => {
@@ -1094,6 +1096,7 @@ async function openWorkbenchPanel(
           type: 'workbench.load',
           source: currentSource,
           model: currentModel,
+          form: workbenchFormValues(currentModel),
         });
       } else {
         panel.webview.postMessage({
@@ -1131,7 +1134,7 @@ async function openWorkbenchPanel(
               Array.isArray(value) ? value.join(', ') : String(value ?? ''),
             ]),
           );
-          const body = await response.body.text();
+          const body = await readBoundedWorkbenchResponseBody(response.body);
           return {
             status: response.statusCode,
             headers,
@@ -1145,7 +1148,7 @@ async function openWorkbenchPanel(
         const response = await handle.response;
         const parsedResponse = workbenchViewResponseSchema.parse({
           ...response,
-          body: truncateWorkbenchResponseBody(response.body),
+          body: response.body,
         });
         panel.webview.postMessage({ type: 'workbench.response', response: parsedResponse });
       } catch (error) {
