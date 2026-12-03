@@ -106,7 +106,7 @@ export async function importFromPostmanCommand(): Promise<void> {
         v.length === 0 || /^[A-Za-z0-9._-]+$/.test(v) ? null : 'letters, digits, . _ - only',
     });
     if (envName && envName.length > 0) {
-      await mergeEnvFile(folder.uri, envName, imported.envVariables);
+      await mergeEnvFile(folder.uri, envName, imported.envVariables, imported.secretVariables);
     }
   }
 
@@ -134,6 +134,7 @@ async function mergeEnvFile(
   folderUri: vscode.Uri,
   envName: string,
   vars: Record<string, string>,
+  secretVariables: string[] = [],
 ): Promise<void> {
   const envUri = vscode.Uri.joinPath(folderUri, '.http-env.json');
   let current: Record<string, Record<string, unknown>> = {};
@@ -149,7 +150,13 @@ async function mergeEnvFile(
 
   const existing =
     typeof current[envName] === 'object' && current[envName] !== null ? current[envName] : {};
-  current[envName] = { ...existing, ...vars };
+  const secretSet = new Set(secretVariables);
+  const importedValues = Object.fromEntries(
+    Object.entries(vars).map(([key, value]) =>
+      secretSet.has(key) ? [key, { $secret: true }] : [key, value],
+    ),
+  );
+  current[envName] = { ...existing, ...importedValues };
   const next = JSON.stringify(current, null, 2) + '\n';
   await vscode.workspace.fs.writeFile(envUri, Buffer.from(next, 'utf8'));
 }

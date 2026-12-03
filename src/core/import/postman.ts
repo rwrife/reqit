@@ -47,7 +47,13 @@ const postmanUrlObjectSchema = z.object({
   port: z.string().optional(),
   query: z.array(postmanQuerySchema).optional(),
   variable: z
-    .array(z.object({ key: z.string(), value: z.string().optional() }))
+    .array(
+      z.object({
+        key: z.string(),
+        value: z.string().optional(),
+        type: z.string().optional(),
+      }),
+    )
     .optional(),
 });
 
@@ -98,12 +104,31 @@ const postmanRequestSchema = z.object({
   header: z.array(postmanHeaderSchema).optional(),
   body: postmanBodySchema.optional(),
   auth: postmanAuthSchema.optional(),
+  description: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
 });
 
 const postmanItemBaseSchema = z.object({
   name: z.string().optional(),
   request: postmanRequestSchema.optional(),
   auth: postmanAuthSchema.optional(),
+  description: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  event: z
+    .array(
+      z.object({
+        listen: z.string().optional(),
+        script: z
+          .object({
+            type: z.string().optional(),
+            exec: z.union([z.string(), z.array(z.string())]).optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough(),
+    )
+    .optional(),
+  response: z.array(z.unknown()).optional(),
+  cookie: z.array(z.unknown()).optional(),
 });
 
 type PostmanItemRaw = z.infer<typeof postmanItemBaseSchema> & { item?: PostmanItemRaw[] };
@@ -118,12 +143,25 @@ export const postmanCollectionSchema = z.object({
       name: z.string().optional(),
       schema: z.string().optional(),
     })
-    .passthrough(),
+    .passthrough()
+    .refine(
+      (info) =>
+        info.schema === undefined ||
+        /(?:collection\/v2\.1(?:\.0)?|postman_collection_v2\.1)/.test(info.schema),
+      { message: 'Expected a Postman Collection v2.1 schema' },
+    ),
   item: z.array(postmanItemSchema),
   variable: z
-    .array(z.object({ key: z.string(), value: z.string().optional() }))
+    .array(
+      z.object({
+        key: z.string(),
+        value: z.string().optional(),
+        type: z.string().optional(),
+      }),
+    )
     .optional(),
   auth: postmanAuthSchema.optional(),
+  cookie: z.array(z.unknown()).optional(),
 });
 
 export type PostmanCollection = z.infer<typeof postmanCollectionSchema>;
@@ -141,8 +179,26 @@ export interface ImportedPostman {
   files: ImportedHttpFile[];
   /** Variables to merge into the user's env (under a chosen env name). */
   envVariables: Record<string, string>;
+  /** Collection variables declared as secret/disabled secret values. */
+  secretVariables: string[];
   /** Things we noticed but couldn't model. Surfaced to the user. */
   warnings: string[];
+  /** Machine-readable, exact-location conversion report. */
+  report: PostmanConversionReport;
+}
+
+export interface PostmanConversionEntry {
+  location: string;
+  code: string;
+  message: string;
+  remediation: string;
+  severity: 'warning' | 'info';
+}
+
+export interface PostmanConversionReport {
+  format: 'postman-v2.1';
+  entries: PostmanConversionEntry[];
+  lossy: boolean;
 }
 
 /**
@@ -151,13 +207,25 @@ export interface ImportedPostman {
  */
 export function importPostmanCollection(raw: unknown): ImportedPostman {
   const collection = postmanCollectionSchema.parse(raw);
+  const reportEntries: PostmanConversionEntry[] = [];
 
   const envVariables: Record<string, string> = {};
+  const secretVariables: string[] = [];
   for (const v of collection.variable ?? []) {
-    if (v.key.length > 0) envVariables[v.key] = v.value ?? '';
+    if (v.key.length > 0) {
+      if (v.type === 'secret') {
+        secretVariables.push(v.key);
+        envVariables[v.key] = '';
+      } else {
+        envVariables[v.key] = v.value ?? '';
+      }
+    }
   }
 
   const warnings: string[] = [];
+  if ((collection.cookie?.length ?? 0) > 0) {
+    warnings.push('collection: unsupported cookie jar metadata');
+  }
   const fileBuckets = new Map<string, string[]>();
   const usedFilenames = new Set<string>();
   const ensureBucket = (raw: string): string => {
@@ -190,7 +258,27 @@ export function importPostmanCollection(raw: unknown): ImportedPostman {
     files.push({ filename: `${name}.http`, contents: blocks.join('\n') + '\n' });
   }
 
-  return { files, envVariables, warnings };
+  for (const warning of warnings) {
+    reportEntries.push({
+      location: inferWarningLocation(warning),
+      code: inferWarningCode(warning),
+      message: warning,
+      remediation: 'Review the canonical .http request or add an explicit Reqit auth/profile/metadata mapping.',
+      severity: 'warning',
+    });
+  }
+
+  return {
+    files,
+    envVariables,
+    secretVariables,
+    warnings,
+    report: {
+      format: 'postman-v2.1',
+      entries: reportEntries,
+      lossy: reportEntries.length > 0,
+    },
+  };
 }
 
 function isFolder(item: PostmanItem): boolean {
@@ -237,6 +325,30 @@ function renderRequest(
   const lines: string[] = [];
   lines.push(`### ${name}`);
 
+  const description = renderDescription(item.description ?? req.description);
+  if (description) {
+    for (const line of description.split(/\r?\n/)) lines.push(`# ${line}`);
+  }
+
+  for (const event of item.event ?? []) {
+    const listen = event.listen ?? 'unknown';
+    const exec = event.script?.exec;
+    const script = Array.isArray(exec) ? exec.join('\n') : (exec ?? '');
+    if (script.length > 0) {
+      lines.push(`# unsupported: Postman ${listen} script (not executed by Reqit)`);
+      lines.push(`# Postman script: ${script.split(/\r?\n/)[0]}`);
+      warnings.push(`${name}: unsupported Postman ${listen} script`);
+    }
+  }
+  if ((item.response?.length ?? 0) > 0) {
+    lines.push('# unsupported: Postman saved response/example (not modeled in .http)');
+    warnings.push(`${name}: unsupported saved response/example`);
+  }
+  if ((item.cookie?.length ?? 0) > 0) {
+    lines.push('# unsupported: Postman cookie metadata (not modeled in .http)');
+    warnings.push(`${name}: unsupported cookie metadata`);
+  }
+
   const method = (req.method ?? 'GET').toUpperCase();
   const url = renderUrl(req.url);
   if (url === undefined) {
@@ -263,7 +375,10 @@ function renderRequest(
   if (auth) applyAuth(auth, headers, authNotes, unsupported);
 
   for (const note of authNotes) lines.push(`# @auth ${note}`);
-  for (const u of unsupported) lines.push(`# unsupported: ${u}`);
+  for (const u of unsupported) {
+    lines.push(`# unsupported: ${u}`);
+    warnings.push(`${name}: unsupported ${u}`);
+  }
   lines.push(`${method} ${url}`);
   for (const h of headers) lines.push(`${h.name}: ${h.value}`);
   if (body !== undefined) {
@@ -327,8 +442,20 @@ function renderBody(
     return JSON.stringify({ query: body.graphql.query ?? '', variables });
   }
   if (mode === 'formdata') {
-    unsupported.push('multipart formdata body (not yet supported)');
-    return undefined;
+    const textFields = (body.formdata ?? [])
+      .filter((field) => !field.disabled && field.key.length > 0)
+      .filter((field) => field.type !== 'file')
+      .map((field) => `${encodeURIComponent(field.key)}=${encodeURIComponent(field.value ?? '')}`);
+    const fileFields = (body.formdata ?? []).filter((field) => field.type === 'file');
+    unsupported.push(
+      fileFields.length > 0
+        ? 'multipart formdata body (file fields require manual file upload mapping)'
+        : 'multipart formdata body (boundary and part metadata not preserved)',
+    );
+    if (!hasHeader(headers, 'Content-Type')) {
+      headers.push({ name: 'Content-Type', value: 'multipart/form-data' });
+    }
+    return textFields.join('&');
   }
   if (mode === 'file') {
     unsupported.push(`file body (src: ${body.file?.src ?? '?'})`);
@@ -422,6 +549,29 @@ function pickKv(node: unknown): Record<string, string> {
     return out;
   }
   return {};
+}
+
+function renderDescription(description: unknown): string | undefined {
+  if (typeof description === 'string') return description.trim() || undefined;
+  if (description && typeof description === 'object') {
+    const d = description as Record<string, unknown>;
+    if (typeof d.content === 'string') return d.content.trim() || undefined;
+  }
+  return undefined;
+}
+
+function inferWarningLocation(warning: string): string {
+  const colon = warning.indexOf(':');
+  return colon > 0 ? warning.slice(0, colon) : '<collection>';
+}
+
+function inferWarningCode(warning: string): string {
+  if (/no URL/.test(warning)) return 'missing-url';
+  if (/script/.test(warning)) return 'unsupported-script';
+  if (/multipart|file body/.test(warning)) return 'unsupported-body';
+  if (/auth/.test(warning)) return 'unsupported-auth';
+  if (/saved response|cookie|example/.test(warning)) return 'unsupported-example';
+  return 'lossy-mapping';
 }
 
 function hasHeader(headers: Array<{ name: string }>, name: string): boolean {

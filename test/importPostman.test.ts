@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { importPostmanCollection } from '../src/core/import/postman.js';
+import { exportToPostmanCollection } from '../src/core/export/postman.js';
+import { parseHttpFile } from '../src/core/parser.js';
 
 const baseInfo = {
   name: 'Sample',
@@ -7,6 +11,27 @@ const baseInfo = {
 };
 
 describe('importPostmanCollection', () => {
+  it('round-trips the representative v2.1 fixture semantically', () => {
+    const fixture = JSON.parse(
+      readFileSync(join(process.cwd(), 'test/fixtures/postman-v2.1-roundtrip.json'), 'utf8'),
+    );
+    const imported = importPostmanCollection(fixture);
+    expect(imported.files.length).toBeGreaterThan(0);
+
+    const requests = imported.files.flatMap((file) =>
+      parseHttpFile(file.contents).requests,
+    );
+    const exported = exportToPostmanCollection([
+      {
+        path: 'users.http',
+        kind: 'http',
+        requests,
+      },
+    ]);
+    expect(exported.requestsWritten).toBe(3);
+    expect(JSON.stringify(exported.collection)).toContain('{{baseUrl}}/users');
+  });
+
   it('rejects non-collection input', () => {
     expect(() => importPostmanCollection({})).toThrow();
     expect(() => importPostmanCollection({ info: baseInfo })).toThrow();
@@ -310,6 +335,16 @@ describe('importPostmanCollection', () => {
     expect(out.files[0]!.contents).toContain('GET {{baseUrl}}/me');
   });
 
+  it('marks Postman secret collection variables as secret references', () => {
+    const out = importPostmanCollection({
+      info: baseInfo,
+      variable: [{ key: 'token', value: 'do-not-import-this-secret', type: 'secret' }],
+      item: [{ name: 'v', request: { method: 'GET', url: 'https://x' } }],
+    });
+    expect(out.secretVariables).toContain('token');
+    expect(out.envVariables.token).toBe('');
+  });
+
   it('produces a warning instead of failing when a request has no URL', () => {
     const out = importPostmanCollection({
       info: baseInfo,
@@ -329,5 +364,31 @@ describe('importPostmanCollection', () => {
     });
     const names = out.files.map((f) => f.filename).sort();
     expect(names).toEqual(['users-2.http', 'users.http']);
+  });
+
+  it('reports scripts, examples, and cookie metadata instead of silently dropping them', () => {
+    const out = importPostmanCollection({
+      info: baseInfo,
+      cookie: [{ name: 'session', value: 'cookie-value' }],
+      item: [
+        {
+          name: 'scripted',
+          description: 'Saved collection documentation',
+          event: [
+            {
+              listen: 'test',
+              script: { type: 'text/javascript', exec: ['pm.test("ok", () => true);'] },
+            },
+          ],
+          request: { method: 'GET', url: 'https://x/test' },
+          response: [{ name: 'example', code: 200 }],
+        },
+      ],
+    });
+    expect(out.report.format).toBe('postman-v2.1');
+    expect(out.report.lossy).toBe(true);
+    expect(out.report.entries.map((entry) => entry.code)).toContain('unsupported-script');
+    expect(out.report.entries.map((entry) => entry.code)).toContain('unsupported-example');
+    expect(out.warnings.join('\n')).toContain('cookie jar');
   });
 });
