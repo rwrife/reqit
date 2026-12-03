@@ -4,9 +4,12 @@ const watch = process.argv.includes('--watch');
 
 /** @type {import('esbuild').BuildOptions} */
 const opts = {
-  entryPoints: ['src/extension/extension.ts'],
+  entryPoints: {
+    extension: 'src/extension/extension.ts',
+    cli: 'src/cli/reqit.ts',
+  },
   bundle: true,
-  outfile: 'dist/extension.js',
+  outdir: 'dist',
   platform: 'node',
   target: 'node20',
   format: 'cjs',
