@@ -2,7 +2,7 @@
 
 **Status:** Normative ceilings; enforcement tracked by [#62](https://github.com/rwrife/reqit/issues/62)
 
-**Current automated gate:** `npm run footprint:ci` in `.github/workflows/package.yml` enforces VSIX size, installed payload size, extension JS size, release source-map exclusion, and runtime dependency-count ceilings/regression checks. Relative baseline regressions are applied only when Node/npm fingerprints match the checked-in baseline; otherwise the gate still enforces hard ceilings and records measurements. Startup/memory/indexing harnesses remain pending in #62.
+**Current automated gate:** `npm run footprint:ci` enforces VSIX size, installed payload size, extension JS size, release source-map exclusion, and runtime dependency-count ceilings/regression checks. `npm run performance:ci` runs a reproducible 1,000-request parser/index/search fixture and fails the documented index, incremental-refresh, and search ceilings; VS Code activation and idle-memory measurements remain platform-host harnesses. `npm run dependencies:review` rejects native modules, install scripts, telemetry packages, missing license metadata, and unapproved license families. Results are uploaded as CI artifacts.
 
 **Established:** 2026-09-02
 
@@ -81,6 +81,8 @@ The SHA-256 binds the captured artifact; ZIP timestamps mean it is not by itself
 The final issue #54 candidate packages to 792,456 bytes compressed (860 bytes / 0.11% above baseline) and 3,643,832 installed-content bytes (2,156 bytes / 0.06% above baseline), with 20 entries and no dependency/node change. `docs/**` is excluded through `.vscodeignore`, so architecture/evidence documents do not become runtime payload. The candidate artifact hash, byte totals, and deltas are retained in the baseline JSON; its archive hash is evidence for that capture, subject to the timestamp caveat above.
 
 The baseline is descriptive; the ceiling table is normative. Missing harnesses do not weaken a numeric limit.
+
+A reproducible 1,000-request parser fixture is checked in as [`baselines/2026-11-30-performance.json`](./baselines/2026-11-30-performance.json). It records local preliminary samples plus the 30-iteration command. Fingerprint-mismatched hosts skip relative baseline comparison and still enforce the hard ceilings; only a dedicated pinned Linux/VS Code host may publish a normative activation or memory baseline.
 
 ## CI gate design for #62
 

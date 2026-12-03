@@ -422,7 +422,9 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,json,md}\"",
     "icon": "node ./scripts/generate-icon.mjs",
     "preflight": "node ./scripts/preflight-release.mjs",
-    "footprint:ci": "node ./scripts/footprint-ci.mjs --output artifacts/footprint.json --vsix reqit.vsix"
+    "footprint:ci": "node ./scripts/footprint-ci.mjs --output artifacts/footprint.json --vsix reqit.vsix",
+    "performance:ci": "node ./scripts/performance-ci.mjs --output artifacts/performance.json",
+    "dependencies:review": "node ./scripts/dependency-review.mjs --output artifacts/dependency-review.json"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
