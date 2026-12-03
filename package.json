@@ -280,6 +280,31 @@
         "command": "reqit.copyAsCurl",
         "title": "Reqit: Copy as curl",
         "category": "Reqit"
+      },
+      {
+        "command": "reqit.manageConfiguration",
+        "title": "Reqit: Manage Environments, Auth, Cookies, and Secrets",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.openAuthFile",
+        "title": "Reqit: Open Auth Profiles",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.authorizeOAuth2",
+        "title": "Reqit: Authorize OAuth2 Profile",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.clearCookies",
+        "title": "Reqit: Clear Workspace Cookies",
+        "category": "Reqit"
+      },
+      {
+        "command": "reqit.setAuthSecret",
+        "title": "Reqit: Set Auth Secret",
+        "category": "Reqit"
       }
     ],
     "viewsContainers": {
@@ -440,6 +465,7 @@
   "dependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "tldts": "^7.6.0",
     "undici": "^6.19.0",
     "yaml": "^2.9.0",
     "zod": "^3.23.0"

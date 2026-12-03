@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import {
-  isSecretMarker,
+  isSecretEnvValue,
+  getInitialEnvValue,
+  getCurrentEnvValue,
   listSecretVars,
   parseEnvFile,
   type Env,
@@ -134,7 +136,7 @@ export class EnvManager implements vscode.Disposable {
     const env: Env = this.envs[this.activeEnv] ?? {};
     const secrets = new Map<string, string>();
     for (const [varName, value] of Object.entries(env)) {
-      if (!isSecretMarker(value)) continue;
+      if (!isSecretEnvValue(value)) continue;
       const stored = await this.getSecret(this.activeEnv, varName);
       const finalValue =
         stored ?? (await this.promptAndStoreSecret(this.activeEnv, varName));
@@ -144,8 +146,8 @@ export class EnvManager implements vscode.Disposable {
       if (secrets.has(name)) return secrets.get(name);
       const v = env[name];
       if (v === undefined) return undefined;
-      if (isSecretMarker(v)) return undefined; // prompt was cancelled
-      return String(v);
+      if (isSecretEnvValue(v)) return undefined; // prompt was cancelled
+      return String(getCurrentEnvValue(v) ?? '');
     };
     return { resolve, secretValues: [...secrets.values()] };
   }
@@ -158,6 +160,16 @@ export class EnvManager implements vscode.Disposable {
   /** Returns metadata about all declared secrets across envs. */
   listSecrets(): Array<{ env: string; name: string }> {
     return listSecretVars(this.envs);
+  }
+
+  envRows(): Array<{ name: string; initial: unknown; current: unknown; secret: boolean }> {
+    const env = this.envs[this.activeEnv] ?? {};
+    return Object.entries(env).map(([name, value]) => ({
+      name,
+      initial: getInitialEnvValue(value),
+      current: getCurrentEnvValue(value),
+      secret: isSecretEnvValue(value),
+    }));
   }
 
   dispose(): void {

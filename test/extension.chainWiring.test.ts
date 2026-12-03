@@ -976,6 +976,7 @@ describe('extension send-path chaining wiring', () => {
     const curlHandler = host.registerCommand.mock.calls.find(
       ([name]) => name === 'reqit.copyAsCurl',
     )![1] as (a: { documentUri: string; requestLineIndex: number; revealSecrets?: boolean }) => Promise<void>;
+    host.showWarningMessage.mockResolvedValue('Reveal and copy');
     await curlHandler({
       documentUri: 'file:///workspace/api.http',
       requestLineIndex: 0,
