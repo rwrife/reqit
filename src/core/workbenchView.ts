@@ -23,8 +23,12 @@ export function workbenchFormValues(model: WorkbenchRequest): WorkbenchFormValue
     ? model.body.value
     : model.body.type === 'file'
       ? model.body.path
-      : 'fields' in model.body
-        ? model.body.fields.map((field) => field.name + (field.value ? '=' + field.value : '')).join('\n')
+      : model.body.type === 'multipart'
+        ? model.body.fields.map((field) =>
+          (field.kind === 'file' ? '@' : '') + field.name + (field.value ? '=' + field.value : ''),
+        ).join('\n')
+        : model.body.type === 'form-urlencoded'
+          ? model.body.fields.map((field) => field.name + (field.value ? '=' + field.value : '')).join('\n')
         : '';
   let authFields: Array<[string, string]> = [];
   switch (model.auth.mode) {
@@ -213,19 +217,23 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
     document.querySelector('#source').addEventListener('change', () => vscode.postMessage({type:'workbench.sourceChanged', source:document.querySelector('#source').value}));
     document.querySelectorAll('#method,#url,#params,#headers,#body,#body-type,#auth,#auth-mode,#scripts').forEach(element => {
       element.addEventListener('change', () => {
-        const fields = (id) => document.querySelector('#'+id).value.split(/\\r?\\n/).filter(Boolean).map(line => {
-          const separator = line.includes(':') ? ':' : '=';
+        const fields = (id, separator) => document.querySelector('#'+id).value.split(/\\r?\\n/).filter(Boolean).map(line => {
           const i = line.indexOf(separator);
           if (i < 0) return {name:line,value:'',enabled:true};
           return {name:line.slice(0,i).trim(),value:line.slice(i+1).trim(),enabled:true};
         });
         const bodyType=document.querySelector('#body-type').value;
+        const bodyText=document.querySelector('#body').value;
         let body={type:'none'};
-        if(bodyType==='raw-json') body={type:'raw',format:'json',value:document.querySelector('#body').value};
-        if(bodyType==='raw-text') body={type:'raw',format:'text',value:document.querySelector('#body').value};
-        if(bodyType==='form-urlencoded') body={type:'form-urlencoded',fields:fields('body')};
-        if(bodyType==='multipart') body={type:'multipart',fields:fields('body').map(f=>({...f,kind:'text'}))};
-        if(bodyType==='file') body={type:'file',path:document.querySelector('#body').value};
+        if(bodyType==='raw-json') body={type:'raw',format:'json',value:bodyText};
+        if(bodyType==='raw-text') body={type:'raw',format:'text',value:bodyText};
+        if(bodyType==='form-urlencoded') body={type:'form-urlencoded',fields:fields('body','=')};
+        if(bodyType==='multipart') body={type:'multipart',fields:bodyText.split(/\\r?\\n/).filter(Boolean).map(line=>{
+          const i=line.indexOf('='), rawName=i<0?line:line.slice(0,i);
+          const file=rawName.startsWith('@');
+          return {name:file?rawName.slice(1):rawName,value:i<0?'':line.slice(i+1),kind:file?'file':'text',enabled:true};
+        })};
+        if(bodyType==='file') body={type:'file',path:bodyText};
         const authMode=document.querySelector('#auth-mode').value;
         const authValues=Object.fromEntries(document.querySelector('#auth').value.split(/\\r?\\n/).filter(Boolean).map(line => {
           const i=line.indexOf('='); return i<0?[line,'']:[line.slice(0,i).trim(),line.slice(i+1).trim()];
@@ -239,7 +247,7 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
         if(authMode==='client-cert') auth={mode:'client-cert',certificate:authValues.certificate||'',key:authValues.key||'',ca:authValues.ca};
         vscode.postMessage({type:'workbench.formChanged',model:{
           method:document.querySelector('#method').value,url:document.querySelector('#url').value,
-          params:fields('params'),headers:fields('headers'),body,auth,
+          params:fields('params','='),headers:fields('headers',':'),body,auth,
           scripts:document.querySelector('#scripts').value.split(/\\r?\\n/).filter(Boolean),settings:{}
         }});
       });

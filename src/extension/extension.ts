@@ -42,6 +42,7 @@ import {
   type WorkbenchRequest,
 } from '../core/workbench.js';
 import { executeWorkbenchRequest } from '../core/workbenchExecution.js';
+import { readWorkbenchWorkspaceFile } from './workbenchFileReader.js';
 import {
   buildWorkbenchHtml,
   parseWorkbenchViewMessage,
@@ -1152,6 +1153,12 @@ async function openWorkbenchPanel(
             elapsedMs: Date.now() - started,
           };
         },
+      }, {
+        readFile: async (filePath) => {
+          const workspace = vscode.workspace.getWorkspaceFolder(document.uri);
+          if (!workspace) throw new Error('Upload source must be inside an open workspace folder');
+          return readWorkbenchWorkspaceFile(workspace.uri.fsPath, document.uri.fsPath, filePath);
+        },
       });
       cancelHandle = handle;
       try {
@@ -1163,9 +1170,13 @@ async function openWorkbenchPanel(
         panel.webview.postMessage({ type: 'workbench.response', response: parsedResponse });
       } catch (error) {
         if ((error as Error).name === 'AbortError') return;
+        const detail = error instanceof Error ? error.message : '';
+        const uploadError = /Upload source|approved workspace file reader|inside an open workspace|outside workspace/i.test(detail);
         panel.webview.postMessage({
           type: 'workbench.error',
-          message: 'Request failed. The workbench did not persist the response body.',
+          message: uploadError
+            ? detail
+            : 'Request failed. The workbench did not persist the response body.',
         });
       }
     }
