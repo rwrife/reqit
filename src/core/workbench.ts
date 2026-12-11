@@ -161,13 +161,20 @@ export function requestToWorkbench(req: ParsedRequest): WorkbenchRequest {
     } else if (/^multipart\/form-data/i.test(contentType)) {
       body = {
         type: 'multipart',
-        fields: req.body.split(/\r?\n/).filter(Boolean).map((line) => ({
-          name: line,
-          value: '',
-          kind: line.toLowerCase().includes('filename') ? 'file' as const : 'text' as const,
-          enabled: true,
-        })),
+        fields: req.body.split(/\r?\n/).filter(Boolean).map((line) => {
+          const equals = line.indexOf('=');
+          const left = equals < 0 ? line : line.slice(0, equals);
+          const isFile = left.startsWith('@');
+          return {
+            name: isFile ? left.slice(1) : left,
+            value: equals < 0 ? '' : line.slice(equals + 1),
+            kind: isFile ? 'file' as const : 'text' as const,
+            enabled: true,
+          };
+        }),
       };
+    } else if (/^application\/octet-stream/i.test(contentType) && req.body.startsWith('@file=')) {
+      body = { type: 'file', path: req.body.slice('@file='.length), contentType };
     } else {
       body = { type: 'raw', format: 'text', value: req.body };
     }
@@ -220,9 +227,7 @@ export function workbenchBodyToHttp(body: WorkbenchBody): { headers: Record<stri
         headers: { 'Content-Type': 'multipart/form-data' },
         body: body.fields
           .filter((field) => field.enabled)
-          .map((field) => field.kind === 'file'
-            ? `@${field.name}=${field.value}`
-            : `${field.name}=${field.value}`)
+          .map((field) => `${field.kind === 'file' ? '@' : ''}${field.name}=${field.value}`)
           .join('\n'),
       };
     case 'file':
