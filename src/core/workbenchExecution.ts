@@ -131,6 +131,8 @@ export async function prepareWorkbenchExecution(
     headers.Authorization = `${parsed.auth.scheme ?? 'Bearer'} ${parsed.auth.token}`;
   } else if (parsed.auth.mode === 'api-key') {
     if (parsed.auth.placement === 'header') headers[parsed.auth.name] = parsed.auth.value;
+  } else if (parsed.auth.mode === 'client-cert' || parsed.auth.mode === 'oauth2') {
+    throw new Error(`The workbench does not yet support ${parsed.auth.mode} authentication; use Send Request instead`);
   }
 
   let url = combineUrlParams(parsed.url, parsed.params);

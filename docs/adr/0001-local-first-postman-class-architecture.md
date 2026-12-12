@@ -9,7 +9,7 @@
 
 Reqit is evolving from a capable `.http` client into a near-Postman-complete API workbench. “Postman-class” means workflow and capability parity for local request authoring, organization, execution, inspection, testing, import/export, and automation. It does not mean cloning Postman's UI or hosted services.
 
-The repository already contains pure TypeScript support for HTTP parsing, environments, authentication, assertions, GraphQL, WebSocket, gRPC descriptors, SSE, schema validation, and import/export helpers in `src/core/`. The VS Code adapter in `src/extension/` currently owns activation, SecretStorage integration, filesystem/UI operations, and live HTTP dispatch. The visual workbench, complete runner/CLI, Git backup, and MCP package are roadmap work rather than current capabilities.
+The repository already contains pure TypeScript support for HTTP parsing, environments, authentication, assertions, GraphQL, WebSocket, gRPC descriptors, SSE, schema validation, and import/export helpers in `src/core/`. The VS Code adapter in `src/extension/` currently owns activation, SecretStorage integration, filesystem/UI operations, and live HTTP dispatch. The first-pass visual workbench supports source/form editing, bounded HTTP execution, workspace-confined file and multipart uploads, response views, and sanitized panel restoration; environment/auth integration and streaming-event UX remain in progress. The complete runner/CLI, Git backup, and MCP package are still roadmap work.
 
 Without an explicit boundary, new adapters could fork parsing or execution, accidentally persist secrets, or pull VS Code/Electron into headless packages. This decision prevents that drift.
 

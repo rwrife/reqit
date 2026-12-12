@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { randomBytes } from 'node:crypto';
 import { HTTP_METHODS, parseHttpFile, type ParsedRequest } from '../core/parser.js';
 import { toUndiciRequest } from '../core/request.js';
 import { readTextWithByteLimit, DEFAULT_RESOURCE_LIMITS } from '../core/resourceLimits.js';
@@ -34,6 +35,22 @@ import { requestToCurl } from '../core/curl.js';
 import { initWorkspace } from './initWorkspace.js';
 import { createHttpFile } from './createHttpFile.js';
 import { createRequestFolder } from './createRequestFolder.js';
+import {
+  applyWorkbenchRequestToSource,
+  parseWorkbenchRequest,
+  sanitizeWorkbenchRestoreState,
+  workbenchRequestSchema,
+  type WorkbenchRequest,
+} from '../core/workbench.js';
+import { executeWorkbenchRequest } from '../core/workbenchExecution.js';
+import { readWorkbenchWorkspaceFile } from './workbenchFileReader.js';
+import {
+  buildWorkbenchHtml,
+  parseWorkbenchViewMessage,
+  readBoundedWorkbenchResponseBody,
+  workbenchFormValues,
+  workbenchViewResponseSchema,
+} from '../core/workbenchView.js';
 import { createCollectionNotes } from './createCollectionNotes.js';
 import {
   deleteCollectionFolder,
@@ -128,6 +145,27 @@ export function activate(context: vscode.ExtensionContext): void {
     showCollapseAll: true,
   });
   context.subscriptions.push(treeView);
+  context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('reqit.workbench', {
+    async deserializeWebviewPanel(panel, state) {
+      const restored = sanitizeWorkbenchRestoreState(state);
+      const activeTab = restored?.tabs.find((tab) => tab.id === restored.activeTabId) ?? restored?.tabs[0];
+      if (!activeTab) {
+        panel.dispose();
+        vscode.window.showWarningMessage('Reqit: saved workbench state was invalid; reopen the request from its .http file.');
+        return;
+      }
+      try {
+        await openWorkbenchPanel(context, {
+          documentUri: activeTab.documentUri,
+          requestLineIndex: activeTab.requestLineIndex,
+        }, panel);
+      } catch (error) {
+        panel.dispose();
+        const detail = error instanceof Error ? error.message : String(error);
+        vscode.window.showErrorMessage(`Reqit: saved workbench request could not be restored — ${detail}`);
+      }
+    },
+  }));
   let filterPickerGeneration = 0;
   let nameSearchPromptGeneration = 0;
   let urlSearchPromptGeneration = 0;
@@ -821,6 +859,12 @@ export function activate(context: vscode.ExtensionContext): void {
       await envManager.setSecret(pick.env, pick.name);
     }),
     vscode.commands.registerCommand(
+      'reqit.openWorkbench',
+      async (arg?: { documentUri: string; requestLineIndex: number }) => {
+        await openWorkbenchPanel(context, arg);
+      },
+    ),
+    vscode.commands.registerCommand(
       'reqit.sendRequest',
       async (arg?: { documentUri: string; requestLineIndex: number }) => {
         if (!arg) {
@@ -989,6 +1033,204 @@ async function saveLastSseTranscript(): Promise<void> {
     const message = (err as Error).message ?? String(err);
     vscode.window.showErrorMessage(`Reqit: failed to save SSE transcript — ${message}`);
   }
+}
+
+async function openWorkbenchPanel(
+  context: vscode.ExtensionContext,
+  arg?: { documentUri: string; requestLineIndex: number },
+  restoredPanel?: vscode.WebviewPanel,
+): Promise<void> {
+  const document = arg
+    ? await vscode.workspace.openTextDocument(vscode.Uri.parse(arg.documentUri))
+    : vscode.window.activeTextEditor?.document;
+  if (!document) {
+    restoredPanel?.dispose();
+    vscode.window.showWarningMessage('Reqit: open an HTTP request file before opening the workbench.');
+    return;
+  }
+  if (
+    document.uri.scheme !== 'file' ||
+    !/\.(http|rest)$/i.test(document.uri.path) ||
+    !vscode.workspace.getWorkspaceFolder(document.uri)
+  ) {
+    restoredPanel?.dispose();
+    vscode.window.showWarningMessage('Reqit: the workbench only opens HTTP request files inside an open workspace.');
+    return;
+  }
+
+  const parsed = parseHttpFile(document.getText());
+  const request = arg
+    ? parsed.requests.find((candidate) => candidate.requestLineIndex === arg.requestLineIndex)
+    : parsed.requests[0];
+  if (!request) {
+    restoredPanel?.dispose();
+    vscode.window.showErrorMessage('Reqit: request not found.');
+    return;
+  }
+  const initialModel = parseWorkbenchRequest(document.getText(), request.requestLineIndex);
+  if (!initialModel) {
+    restoredPanel?.dispose();
+    vscode.window.showErrorMessage('Reqit: request could not be opened in the workbench.');
+    return;
+  }
+
+  let currentModel: WorkbenchRequest = initialModel;
+  let currentSource = document.getText();
+  const currentRequestLine = request.requestLineIndex;
+  let cancelHandle: ReturnType<typeof executeWorkbenchRequest> | undefined;
+
+  const nonce = randomBytes(12).toString('base64');
+  const panel = restoredPanel ?? vscode.window.createWebviewPanel(
+    'reqit.workbench',
+    `Reqit Workbench — ${request.name ?? request.method}`,
+    vscode.ViewColumn.Beside,
+    { enableScripts: true, retainContextWhenHidden: true },
+  );
+  panel.title = `Reqit Workbench — ${request.name ?? request.method}`;
+  panel.webview.html = buildWorkbenchHtml(currentSource, nonce);
+  context.subscriptions.push(panel);
+  if (!restoredPanel) panel.reveal(undefined, true);
+  panel.webview.postMessage({
+    type: 'workbench.load',
+    source: currentSource,
+    model: currentModel,
+    form: workbenchFormValues(currentModel),
+    restoreState: {
+      tabs: [{
+        id: document.uri.toString(),
+        documentUri: document.uri.toString(),
+        requestLineIndex: currentRequestLine,
+        title: request.name ?? request.method,
+        dirty: false,
+      }],
+      activeTabId: document.uri.toString(),
+    },
+  });
+
+  const applySourceEdit = async (model: WorkbenchRequest): Promise<void> => {
+    currentModel = workbenchRequestSchema.parse(model);
+    const nextSource = applyWorkbenchRequestToSource(
+      currentSource,
+      currentRequestLine,
+      currentModel,
+    );
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(
+      document.uri,
+      new vscode.Range(
+        0,
+        0,
+        document.lineCount,
+        document.lineCount === 0 ? 0 : document.lineAt(document.lineCount - 1).text.length,
+      ),
+      nextSource,
+    );
+    await vscode.workspace.applyEdit(edit);
+    currentSource = nextSource;
+  };
+
+  panel.webview.onDidReceiveMessage(async (value: unknown) => {
+    const message = parseWorkbenchViewMessage(value);
+    if (!message) return;
+    if (message.type === 'workbench.sourceChanged') {
+      currentSource = message.source;
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        document.uri,
+        new vscode.Range(
+          0,
+          0,
+          document.lineCount,
+          document.lineCount === 0 ? 0 : document.lineAt(document.lineCount - 1).text.length,
+        ),
+        currentSource,
+      );
+      await vscode.workspace.applyEdit(edit);
+      const nextModel = parseWorkbenchRequest(currentSource, currentRequestLine);
+      if (nextModel) {
+        currentModel = nextModel;
+        panel.webview.postMessage({
+          type: 'workbench.load',
+          source: currentSource,
+          model: currentModel,
+          form: workbenchFormValues(currentModel),
+        });
+      } else {
+        panel.webview.postMessage({
+          type: 'workbench.error',
+          message: 'The source does not contain a valid request at this tab.',
+        });
+      }
+      return;
+    }
+    if (message.type === 'workbench.formChanged') {
+      const parsedModel = workbenchRequestSchema.safeParse(message.model);
+      if (!parsedModel.success) return;
+      await applySourceEdit(parsedModel.data);
+      return;
+    }
+    if (message.type === 'workbench.cancel') {
+      cancelHandle?.cancel();
+      return;
+    }
+    if (message.type === 'workbench.send') {
+      cancelHandle?.cancel();
+      const { request: undiciRequest } = await import('undici');
+      const handle = executeWorkbenchRequest(currentModel, {
+        execute: async (intent, signal) => {
+          const started = Date.now();
+          const response = await undiciRequest(intent.url, {
+            method: intent.method,
+            headers: intent.headers,
+            body: intent.body,
+            signal,
+          });
+          const headers = Object.fromEntries(
+            Object.entries(response.headers).map(([name, value]) => [
+              name,
+              Array.isArray(value) ? value.join(', ') : String(value ?? ''),
+            ]),
+          );
+          const cookies = Object.entries(response.headers)
+            .filter(([name]) => name.toLowerCase() === 'set-cookie')
+            .flatMap(([, value]) => Array.isArray(value) ? value.map(String) : value ? [String(value)] : []);
+          const body = await readBoundedWorkbenchResponseBody(response.body);
+          return {
+            status: response.statusCode,
+            headers,
+            cookies,
+            body,
+            elapsedMs: Date.now() - started,
+          };
+        },
+      }, {
+        readFile: async (filePath) => {
+          const workspace = vscode.workspace.getWorkspaceFolder(document.uri);
+          if (!workspace) throw new Error('Upload source must be inside an open workspace folder');
+          return readWorkbenchWorkspaceFile(workspace.uri.fsPath, document.uri.fsPath, filePath);
+        },
+      });
+      cancelHandle = handle;
+      try {
+        const response = await handle.response;
+        const parsedResponse = workbenchViewResponseSchema.parse({
+          ...response,
+          body: response.body,
+        });
+        panel.webview.postMessage({ type: 'workbench.response', response: parsedResponse });
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') return;
+        const detail = error instanceof Error ? error.message : '';
+        const actionableError = /Upload source|approved workspace file reader|inside an open workspace|outside workspace|workbench does not yet support/i.test(detail);
+        panel.webview.postMessage({
+          type: 'workbench.error',
+          message: actionableError
+            ? detail
+            : 'Request failed. The workbench did not persist the response body.',
+        });
+      }
+    }
+  });
 }
 
 async function runRequest(

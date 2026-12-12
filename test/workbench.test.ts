@@ -13,6 +13,7 @@ import {
   prepareWorkbenchExecution,
   type WorkbenchTransport,
 } from '../src/core/workbenchExecution.js';
+import { workbenchFormValues } from '../src/core/workbenchView.js';
 
 describe('workbench core contract', () => {
   it('parses and serializes params and headers deterministically', () => {
@@ -35,6 +36,7 @@ Content-Type: application/json
       type: 'form-urlencoded',
       fields: [{ name: 'hello world', value: 'one+two', enabled: true }],
     });
+
     expect(form.headers['Content-Type']).toBe('application/x-www-form-urlencoded');
     expect(form.body).toBe('hello+world=one%2Btwo');
 
@@ -73,6 +75,27 @@ Content-Type: application/json
       path: './payload.bin',
       contentType: 'application/octet-stream',
     });
+  });
+
+  it('keeps multipart file references identifiable in workbench form state', () => {
+    const form = workbenchFormValues({
+      method: 'POST',
+      url: 'https://example.test/upload',
+      params: [],
+      headers: [],
+      body: {
+        type: 'multipart',
+        fields: [
+          { name: 'title', value: 'A title', kind: 'text', enabled: true },
+          { name: 'attachment', value: './payload.bin', kind: 'file', enabled: true },
+        ],
+      },
+      auth: { mode: 'none' },
+      scripts: [],
+      settings: {},
+    });
+    expect(form.bodyType).toBe('multipart');
+    expect(form.body).toBe('title=A title\n@attachment=./payload.bin');
   });
 
   it('combines params without duplicate URL query fragments', () => {
@@ -168,6 +191,26 @@ old
       settings: {},
     });
     expect(apiKey.url).toBe('https://example.test?X-Key=secret');
+  });
+
+  it('refuses auth modes the workbench transport cannot execute', async () => {
+    const request = {
+      method: 'GET' as const,
+      url: 'https://example.test',
+      params: [],
+      headers: [],
+      body: { type: 'none' as const },
+      scripts: [],
+      settings: {},
+    };
+    await expect(prepareWorkbenchExecution({
+      ...request,
+      auth: { mode: 'client-cert', certificate: './client.pem', key: './client.key' },
+    })).rejects.toThrow('does not yet support client-cert authentication');
+    await expect(prepareWorkbenchExecution({
+      ...request,
+      auth: { mode: 'oauth2', profile: 'service' },
+    })).rejects.toThrow('does not yet support oauth2 authentication');
   });
 
   it('encodes valid multipart framing, boundary headers, and binary file data', async () => {
