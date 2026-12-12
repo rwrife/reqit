@@ -38,6 +38,7 @@ import { createRequestFolder } from './createRequestFolder.js';
 import {
   applyWorkbenchRequestToSource,
   parseWorkbenchRequest,
+  sanitizeWorkbenchRestoreState,
   workbenchRequestSchema,
   type WorkbenchRequest,
 } from '../core/workbench.js';
@@ -144,6 +145,27 @@ export function activate(context: vscode.ExtensionContext): void {
     showCollapseAll: true,
   });
   context.subscriptions.push(treeView);
+  context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('reqit.workbench', {
+    async deserializeWebviewPanel(panel, state) {
+      const restored = sanitizeWorkbenchRestoreState(state);
+      const activeTab = restored?.tabs.find((tab) => tab.id === restored.activeTabId) ?? restored?.tabs[0];
+      if (!activeTab) {
+        panel.dispose();
+        vscode.window.showWarningMessage('Reqit: saved workbench state was invalid; reopen the request from its .http file.');
+        return;
+      }
+      try {
+        await openWorkbenchPanel(context, {
+          documentUri: activeTab.documentUri,
+          requestLineIndex: activeTab.requestLineIndex,
+        }, panel);
+      } catch (error) {
+        panel.dispose();
+        const detail = error instanceof Error ? error.message : String(error);
+        vscode.window.showErrorMessage(`Reqit: saved workbench request could not be restored — ${detail}`);
+      }
+    },
+  }));
   let filterPickerGeneration = 0;
   let nameSearchPromptGeneration = 0;
   let urlSearchPromptGeneration = 0;
@@ -1016,12 +1038,23 @@ async function saveLastSseTranscript(): Promise<void> {
 async function openWorkbenchPanel(
   context: vscode.ExtensionContext,
   arg?: { documentUri: string; requestLineIndex: number },
+  restoredPanel?: vscode.WebviewPanel,
 ): Promise<void> {
   const document = arg
     ? await vscode.workspace.openTextDocument(vscode.Uri.parse(arg.documentUri))
     : vscode.window.activeTextEditor?.document;
   if (!document) {
+    restoredPanel?.dispose();
     vscode.window.showWarningMessage('Reqit: open an HTTP request file before opening the workbench.');
+    return;
+  }
+  if (
+    document.uri.scheme !== 'file' ||
+    !/\.(http|rest)$/i.test(document.uri.path) ||
+    !vscode.workspace.getWorkspaceFolder(document.uri)
+  ) {
+    restoredPanel?.dispose();
+    vscode.window.showWarningMessage('Reqit: the workbench only opens HTTP request files inside an open workspace.');
     return;
   }
 
@@ -1030,11 +1063,13 @@ async function openWorkbenchPanel(
     ? parsed.requests.find((candidate) => candidate.requestLineIndex === arg.requestLineIndex)
     : parsed.requests[0];
   if (!request) {
+    restoredPanel?.dispose();
     vscode.window.showErrorMessage('Reqit: request not found.');
     return;
   }
   const initialModel = parseWorkbenchRequest(document.getText(), request.requestLineIndex);
   if (!initialModel) {
+    restoredPanel?.dispose();
     vscode.window.showErrorMessage('Reqit: request could not be opened in the workbench.');
     return;
   }
@@ -1045,20 +1080,31 @@ async function openWorkbenchPanel(
   let cancelHandle: ReturnType<typeof executeWorkbenchRequest> | undefined;
 
   const nonce = randomBytes(12).toString('base64');
-  const panel = vscode.window.createWebviewPanel(
+  const panel = restoredPanel ?? vscode.window.createWebviewPanel(
     'reqit.workbench',
     `Reqit Workbench — ${request.name ?? request.method}`,
     vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true },
   );
+  panel.title = `Reqit Workbench — ${request.name ?? request.method}`;
   panel.webview.html = buildWorkbenchHtml(currentSource, nonce);
   context.subscriptions.push(panel);
-  panel.reveal(undefined, true);
+  if (!restoredPanel) panel.reveal(undefined, true);
   panel.webview.postMessage({
     type: 'workbench.load',
     source: currentSource,
     model: currentModel,
     form: workbenchFormValues(currentModel),
+    restoreState: {
+      tabs: [{
+        id: document.uri.toString(),
+        documentUri: document.uri.toString(),
+        requestLineIndex: currentRequestLine,
+        title: request.name ?? request.method,
+        dirty: false,
+      }],
+      activeTabId: document.uri.toString(),
+    },
   });
 
   const applySourceEdit = async (model: WorkbenchRequest): Promise<void> => {

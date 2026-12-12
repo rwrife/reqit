@@ -94,6 +94,7 @@ vi.mock('vscode', () => {
     },
     commands: { registerCommand: host.registerCommand },
     window: {
+      registerWebviewPanelSerializer: vi.fn(() => ({ dispose: vi.fn() })),
       showQuickPick: host.showQuickPick,
       showInputBox: host.showInputBox,
       showWarningMessage: host.showWarningMessage,

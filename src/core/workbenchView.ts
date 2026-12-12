@@ -271,6 +271,7 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
     window.addEventListener('message', event => {
       const message=event.data;
       if(message.type==='workbench.load') {
+        if(message.restoreState) vscode.setState(message.restoreState);
         document.querySelector('#method').value=message.model.method;
         document.querySelector('#url').value=message.model.url;
         document.querySelector('#params').value=message.model.params.map(f=>f.name+(f.value?'='+f.value:'')).join('\\n');
