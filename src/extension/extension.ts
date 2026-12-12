@@ -5,11 +5,13 @@ import { readTextWithByteLimit, DEFAULT_RESOURCE_LIMITS } from '../core/resource
 import { substituteRequest } from '../core/substitute.js';
 import {
   createChainStore,
+  buildChainCodelensPreview,
   isValidChainName,
   prepareChainSend,
   recordChainExchange,
   validateRequestNames,
 } from '../core/chain/index.js';
+import { runHttpFile } from '../core/runner.js';
 import {
   renderResponse,
   renderGrpcInfo,
@@ -76,6 +78,7 @@ const sseStreams = new SseStreamRegistry();
  * snapshot/reset it per file run.
  */
 const chainStore = createChainStore();
+const chainCodeLensEmitter = new vscode.EventEmitter<void>();
 
 /**
  * Shared redaction boundary (pure core, issue #47): every derived surface —
@@ -821,6 +824,74 @@ export function activate(context: vscode.ExtensionContext): void {
       await envManager.setSecret(pick.env, pick.name);
     }),
     vscode.commands.registerCommand(
+      'reqit.showChainPreview',
+      (arg?: { preview: string }) => {
+        if (arg?.preview) {
+          void vscode.window.showInformationMessage(`Reqit: ${arg.preview}`);
+        }
+      },
+    ),
+    vscode.commands.registerCommand(
+      'reqit.runFile',
+      async (arg?: { documentUri: string }) => {
+        if (!arg) {
+          vscode.window.showWarningMessage('Reqit: use the Run File codelens.');
+          return;
+        }
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(arg.documentUri));
+        const { resolve, secretValues } = await envManager.buildResolver();
+        const { request } = await import('undici');
+        const output = await runHttpFile(doc.getText(), {
+          resolve,
+          secretValues,
+          send: async (options) => {
+            const response = await request(options.url, {
+              method: options.method,
+              headers: options.headers,
+              body: options.body,
+            });
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries(response.headers)) {
+              headers[name] = Array.isArray(value) ? value.join(', ') : String(value ?? '');
+            }
+            return {
+              status: response.statusCode,
+              headers,
+              body: await response.body.text(),
+            };
+          },
+        });
+        for (const diagnostic of output.diagnostics) {
+          vscode.window.showErrorMessage(
+            `Reqit: run file line ${diagnostic.line + 1}: ${diagnostic.message}`,
+          );
+        }
+        for (const result of output.results) {
+          if (!result.ok) {
+            vscode.window.showErrorMessage(`Reqit: run file failed: ${result.error}`);
+            continue;
+          }
+          renderResponse(context, {
+            request: {
+              method: result.method,
+              url: result.url,
+              headers: {},
+            },
+            status: result.status ?? 0,
+            headers: result.responseHeaders ?? {},
+            body: result.responseBody ?? '',
+            elapsedMs: result.elapsedMs,
+          });
+        }
+        chainCodeLensEmitter.fire();
+        if (output.ok) {
+          vscode.window.showInformationMessage(
+            `Reqit: run file completed ${output.results.length} request${output.results.length === 1 ? '' : 's'}.`,
+          );
+        }
+      },
+    ),
+    vscode.commands.registerCommand(
       'reqit.sendRequest',
       async (arg?: { documentUri: string; requestLineIndex: number }) => {
         if (!arg) {
@@ -906,22 +977,42 @@ export function deactivate(): void {
 }
 
 class HttpCodeLensProvider implements vscode.CodeLensProvider {
+  readonly onDidChangeCodeLenses = chainCodeLensEmitter.event;
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
     const { requests } = parseHttpFile(document.getText());
     const lenses: vscode.CodeLens[] = [];
     for (const r of requests) {
       const range = new vscode.Range(r.requestLineIndex, 0, r.requestLineIndex, 0);
       const args = [{ documentUri: document.uri.toString(), requestLineIndex: r.requestLineIndex }];
+      const preview = buildChainCodelensPreview(
+        { url: r.url, headers: r.headers, body: r.body },
+        r.captures,
+        chainStore,
+      );
       lenses.push(
         new vscode.CodeLens(range, {
           title: '▶ Send Request',
           command: 'reqit.sendRequest',
           arguments: args,
         }),
+        ...(r.requestLineIndex === requests[0]?.requestLineIndex
+          ? [
+              new vscode.CodeLens(range, {
+                title: '▶ Run File',
+                command: 'reqit.runFile',
+                arguments: [{ documentUri: document.uri.toString() }],
+              }),
+            ]
+          : []),
         new vscode.CodeLens(range, {
           title: '$(clippy) Copy as curl',
           command: 'reqit.copyAsCurl',
           arguments: args,
+        }),
+        new vscode.CodeLens(range, {
+          title: preview.title,
+          command: 'reqit.showChainPreview',
+          arguments: [{ preview: preview.title }],
         }),
       );
     }
@@ -1155,6 +1246,7 @@ async function runRequest(
         body: '',
       });
       reportCaptureDiagnostics(sseRecord.diagnostics);
+      chainCodeLensEmitter.fire();
       // The TRANSPORT keeps the real wire `opts` (reconnects replay it —
       // secrets must survive there); only the VIEW copy is redacted
       // (issue #47 review B1).
@@ -1183,6 +1275,7 @@ async function runRequest(
       body: bodyText,
     });
     reportCaptureDiagnostics(exchangeRecord.diagnostics);
+    chainCodeLensEmitter.fire();
     renderResponse(context, {
       request: renderRequest,
       status: res.statusCode,
