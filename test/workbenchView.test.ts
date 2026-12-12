@@ -4,6 +4,7 @@ import {
   parseWorkbenchViewMessage,
   readBoundedWorkbenchResponseBody,
   truncateWorkbenchResponseBody,
+  workbenchViewResponseSchema,
   workbenchFormValues,
 } from '../src/core/workbenchView.js';
 import { parseWorkbenchRequest } from '../src/core/workbench.js';
@@ -15,7 +16,19 @@ describe('workbench webview', () => {
     expect(html).toContain('aria-label="Request URL"');
     expect(html).toContain('aria-label="HTTP source"');
     expect(html).toContain('id="response-pane"');
+    expect(html).toContain('aria-label="Response body view"');
+    expect(html).toContain('id="response-cookies"');
     expect(html).toContain("script-src 'nonce-test-nonce'");
+  });
+
+  it('accepts separate Set-Cookie values without folding their attributes', () => {
+    expect(workbenchViewResponseSchema.parse({
+      status: 200,
+      headers: { 'set-cookie': 'sid=one; Path=/' },
+      cookies: ['sid=one; Path=/', 'theme=dark; Path=/'],
+      body: '{}',
+      elapsedMs: 1,
+    }).cookies).toEqual(['sid=one; Path=/', 'theme=dark; Path=/']);
   });
 
   it('escapes source before embedding it in HTML', () => {

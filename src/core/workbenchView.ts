@@ -6,6 +6,7 @@ export const workbenchViewResponseSchema = z.object({
   headers: z.record(z.string(), z.string()),
   body: z.string(),
   elapsedMs: z.number().nonnegative(),
+  cookies: z.array(z.string()).optional(),
 });
 
 export type WorkbenchViewResponse = z.infer<typeof workbenchViewResponseSchema>;
@@ -200,18 +201,33 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
     <section id="response-pane" class="pane" role="tabpanel" aria-labelledby="response-tab">
       <div id="response-meta" class="meta">No response</div>
       <h2>Headers</h2><pre id="response-headers"></pre>
+      <h2>Cookies</h2><pre id="response-cookies"></pre>
+      <label for="response-format">Body view</label>
+      <select id="response-format" aria-label="Response body view"><option value="pretty">Pretty</option><option value="raw">Raw</option><option value="preview">Preview</option></select>
       <h2>Body</h2><pre id="response-body"></pre>
     </section>
   </main>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const tabs = [...document.querySelectorAll('.tab')];
+    let responseData;
+    function renderResponseBody() {
+      if(!responseData) return;
+      const mode=document.querySelector('#response-format').value;
+      let body=responseData.body;
+      if(mode==='pretty' && /(?:application\\/json|\\+json)(?:\\s*;|$)/i.test(responseData.contentType||'')) {
+        try { body=JSON.stringify(JSON.parse(body),null,2); } catch {}
+      }
+      if(mode==='preview' && body.length>4000) body=body.slice(0,4000)+'\\n[Preview truncated]';
+      document.querySelector('#response-body').textContent=body;
+    }
     function selectTab(tab) {
       tabs.forEach(t => t.setAttribute('aria-selected', String(t === tab)));
       document.querySelectorAll('.pane').forEach(pane => pane.classList.remove('active'));
       document.getElementById(tab.getAttribute('aria-controls')).classList.add('active');
     }
     tabs.forEach(tab => tab.addEventListener('click', () => selectTab(tab)));
+    document.querySelector('#response-format').addEventListener('change', renderResponseBody);
     document.querySelector('#send').addEventListener('click', () => vscode.postMessage({type:'workbench.send'}));
     document.querySelector('#cancel').addEventListener('click', () => vscode.postMessage({type:'workbench.cancel'}));
     document.querySelector('#source').addEventListener('change', () => vscode.postMessage({type:'workbench.sourceChanged', source:document.querySelector('#source').value}));
@@ -267,14 +283,18 @@ export function buildWorkbenchHtml(initialSource: string, nonce: string): string
         document.querySelector('#scripts').value=(message.model.scripts||[]).join('\\n');
       }
       if(message.type==='workbench.response') {
+        responseData={body:message.response.body,contentType:Object.entries(message.response.headers).find(([name])=>name.toLowerCase()==='content-type')?.[1]||''};
         document.querySelector('#response-meta').textContent='HTTP '+message.response.status+' · '+message.response.elapsedMs+'ms';
         document.querySelector('#response-headers').textContent=Object.entries(message.response.headers).map(([k,v])=>k+': '+v).join('\\n');
-        document.querySelector('#response-body').textContent=message.response.body;
+        document.querySelector('#response-cookies').textContent=(message.response.cookies||[]).map(cookie=>cookie.split(';').map(part=>part.trim()).join('; ')).join('\\n');
+        renderResponseBody();
         selectTab(document.querySelector('#response-tab'));
       }
       if(message.type==='workbench.error') {
+        responseData=undefined;
         document.querySelector('#response-meta').textContent='Request failed';
         document.querySelector('#response-headers').textContent='';
+        document.querySelector('#response-cookies').textContent='';
         document.querySelector('#response-body').textContent=message.message;
         selectTab(document.querySelector('#response-tab'));
       }

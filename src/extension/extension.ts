@@ -1145,10 +1145,14 @@ async function openWorkbenchPanel(
               Array.isArray(value) ? value.join(', ') : String(value ?? ''),
             ]),
           );
+          const cookies = Object.entries(response.headers)
+            .filter(([name]) => name.toLowerCase() === 'set-cookie')
+            .flatMap(([, value]) => Array.isArray(value) ? value.map(String) : value ? [String(value)] : []);
           const body = await readBoundedWorkbenchResponseBody(response.body);
           return {
             status: response.statusCode,
             headers,
+            cookies,
             body,
             elapsedMs: Date.now() - started,
           };
