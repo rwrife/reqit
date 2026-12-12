@@ -38,7 +38,7 @@ describe('workbench workspace file reader', () => {
     await writeFile(outsideFile, 'not for upload');
 
     await expect(readWorkbenchWorkspaceFile(root, document, outsideFile))
-      .rejects.toThrow('refusing to write outside workspace');
+      .rejects.toThrow('refusing to read outside workspace');
   });
 
   it('rejects symlink escapes', async (context) => {
@@ -55,7 +55,7 @@ describe('workbench workspace file reader', () => {
       return;
     }
     await expect(readWorkbenchWorkspaceFile(root, document, './outside-link.bin'))
-      .rejects.toThrow('refusing to write outside workspace');
+      .rejects.toThrow('refusing to read outside workspace');
   });
 
   it('enforces the upload-size bound while reading', async () => {

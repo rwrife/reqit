@@ -1,6 +1,6 @@
 import { open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { assertInsideWorkspace } from '../core/pathGuard.js';
+import { isInsideWorkspace } from '../core/pathGuard.js';
 import { DEFAULT_WORKBENCH_BODY_LIMIT_BYTES } from '../core/workbenchExecution.js';
 
 export async function readWorkbenchWorkspaceFile(
@@ -12,10 +12,14 @@ export async function readWorkbenchWorkspaceFile(
   const candidate = isAbsolute(filePath)
     ? resolve(filePath)
     : resolve(dirname(documentPath), filePath);
-  assertInsideWorkspace(workspaceRoot, candidate);
+  if (!isInsideWorkspace(workspaceRoot, candidate)) {
+    throw new Error(`Reqit: refusing to read outside workspace: ${candidate}`);
+  }
 
   const target = await realpath(candidate);
-  assertInsideWorkspace(root, target);
+  if (!isInsideWorkspace(root, target)) {
+    throw new Error(`Reqit: refusing to read outside workspace: ${target}`);
+  }
 
   const handle = await open(target, 'r');
   try {
