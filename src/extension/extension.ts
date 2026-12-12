@@ -1221,10 +1221,10 @@ async function openWorkbenchPanel(
       } catch (error) {
         if ((error as Error).name === 'AbortError') return;
         const detail = error instanceof Error ? error.message : '';
-        const uploadError = /Upload source|approved workspace file reader|inside an open workspace|outside workspace/i.test(detail);
+        const actionableError = /Upload source|approved workspace file reader|inside an open workspace|outside workspace|workbench does not yet support/i.test(detail);
         panel.webview.postMessage({
           type: 'workbench.error',
-          message: uploadError
+          message: actionableError
             ? detail
             : 'Request failed. The workbench did not persist the response body.',
         });

@@ -193,6 +193,26 @@ old
     expect(apiKey.url).toBe('https://example.test?X-Key=secret');
   });
 
+  it('refuses auth modes the workbench transport cannot execute', async () => {
+    const request = {
+      method: 'GET' as const,
+      url: 'https://example.test',
+      params: [],
+      headers: [],
+      body: { type: 'none' as const },
+      scripts: [],
+      settings: {},
+    };
+    await expect(prepareWorkbenchExecution({
+      ...request,
+      auth: { mode: 'client-cert', certificate: './client.pem', key: './client.key' },
+    })).rejects.toThrow('does not yet support client-cert authentication');
+    await expect(prepareWorkbenchExecution({
+      ...request,
+      auth: { mode: 'oauth2', profile: 'service' },
+    })).rejects.toThrow('does not yet support oauth2 authentication');
+  });
+
   it('encodes valid multipart framing, boundary headers, and binary file data', async () => {
     const intent = await prepareWorkbenchExecution({
       method: 'POST',
