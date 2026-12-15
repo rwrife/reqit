@@ -18,10 +18,25 @@ import { z } from 'zod';
 
 export const secretMarkerSchema = z.object({ $secret: z.literal(true) });
 
-export const envValueSchema = z.union([
+export const envScalarSchema = z.union([
   z.string(),
   z.number(),
   z.boolean(),
+]);
+
+export const envVariableSchema = z.object({
+  initial: envScalarSchema.optional(),
+  current: envScalarSchema.optional(),
+  secret: z.boolean().optional(),
+}).superRefine((value, ctx) => {
+  if (value.initial === undefined && value.current === undefined && value.secret !== true) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'variable object requires initial, current, or secret' });
+  }
+});
+
+export const envValueSchema = z.union([
+  envScalarSchema,
+  envVariableSchema,
   secretMarkerSchema,
 ]);
 
@@ -40,6 +55,24 @@ export function isSecretMarker(v: unknown): v is SecretMarker {
     v !== null &&
     (v as Record<string, unknown>).$secret === true
   );
+}
+
+export function isSecretEnvValue(v: unknown): boolean {
+  if (isSecretMarker(v)) return true;
+  return typeof v === 'object' && v !== null &&
+    (v as Record<string, unknown>).secret === true;
+}
+
+export function getInitialEnvValue(v: EnvValue): string | number | boolean | undefined {
+  if (typeof v !== 'object' || v === null) return v;
+  if ('$secret' in v) return undefined;
+  return v.initial;
+}
+
+export function getCurrentEnvValue(v: EnvValue): string | number | boolean | undefined {
+  if (typeof v !== 'object' || v === null) return v;
+  if ('$secret' in v) return undefined;
+  return v.current ?? v.initial;
 }
 
 export interface ParseEnvFileResult {
@@ -68,7 +101,7 @@ export function listSecretVars(envs: EnvFile): Array<{ env: string; name: string
   const out: Array<{ env: string; name: string }> = [];
   for (const [envName, env] of Object.entries(envs)) {
     for (const [varName, value] of Object.entries(env)) {
-      if (isSecretMarker(value)) out.push({ env: envName, name: varName });
+      if (isSecretEnvValue(value)) out.push({ env: envName, name: varName });
     }
   }
   return out;

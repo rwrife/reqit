@@ -68,6 +68,7 @@ describe('Init Workspace in a multi-root window', () => {
       '/beta/.requests/hello.http',
       '/beta/.requests/chain.http',
       '/beta/.requests/.http-env.json',
+      '/beta/.requests/.http-auth.json',
       '/beta/.requests/.gitignore',
     ]);
     expect(host.openTextDocument).toHaveBeenCalledWith(

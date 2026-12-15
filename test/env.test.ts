@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isSecretMarker, listSecretVars, parseEnvFile } from '../src/core/env.js';
+import {
+  getCurrentEnvValue,
+  getInitialEnvValue,
+  isSecretEnvValue,
+  isSecretMarker,
+  listSecretVars,
+  parseEnvFile,
+} from '../src/core/env.js';
 
 describe('parseEnvFile', () => {
   it('parses a multi-env file with scalars', () => {
@@ -62,6 +69,21 @@ describe('parseEnvFile', () => {
     expect(isSecretMarker({ $secret: false })).toBe(false);
     expect(isSecretMarker({ secret: true })).toBe(false);
     expect(isSecretMarker(null)).toBe(false);
+  });
+
+  it('supports initial/current and explicit secret variable metadata', () => {
+    const src = JSON.stringify({
+      default: {
+        host: { initial: 'https://initial.test', current: 'https://current.test' },
+        token: { secret: true },
+      },
+    });
+    const r = parseEnvFile(src);
+    expect(r.ok).toBe(true);
+    expect(getInitialEnvValue(r.envs.default.host)).toBe('https://initial.test');
+    expect(getCurrentEnvValue(r.envs.default.host)).toBe('https://current.test');
+    expect(isSecretEnvValue(r.envs.default.token)).toBe(true);
+    expect(listSecretVars(r.envs)).toEqual([{ env: 'default', name: 'token' }]);
     expect(isSecretMarker('string')).toBe(false);
   });
 });
