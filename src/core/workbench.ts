@@ -161,13 +161,20 @@ export function requestToWorkbench(req: ParsedRequest): WorkbenchRequest {
     } else if (/^multipart\/form-data/i.test(contentType)) {
       body = {
         type: 'multipart',
-        fields: req.body.split(/\r?\n/).filter(Boolean).map((line) => ({
-          name: line,
-          value: '',
-          kind: line.toLowerCase().includes('filename') ? 'file' as const : 'text' as const,
-          enabled: true,
-        })),
+        fields: req.body.split(/\r?\n/).filter(Boolean).map((line) => {
+          const equals = line.indexOf('=');
+          const left = equals < 0 ? line : line.slice(0, equals);
+          const isFile = left.startsWith('@');
+          return {
+            name: isFile ? left.slice(1) : left,
+            value: equals < 0 ? '' : line.slice(equals + 1),
+            kind: isFile ? 'file' as const : 'text' as const,
+            enabled: true,
+          };
+        }),
       };
+    } else if (/^application\/octet-stream/i.test(contentType) && req.body.startsWith('@file=')) {
+      body = { type: 'file', path: req.body.slice('@file='.length), contentType };
     } else {
       body = { type: 'raw', format: 'text', value: req.body };
     }
@@ -220,9 +227,7 @@ export function workbenchBodyToHttp(body: WorkbenchBody): { headers: Record<stri
         headers: { 'Content-Type': 'multipart/form-data' },
         body: body.fields
           .filter((field) => field.enabled)
-          .map((field) => field.kind === 'file'
-            ? `@${field.name}=${field.value}`
-            : `${field.name}=${field.value}`)
+          .map((field) => `${field.kind === 'file' ? '@' : ''}${field.name}=${field.value}`)
           .join('\n'),
       };
     case 'file':
@@ -279,4 +284,48 @@ export function parseWorkbenchRequest(source: string, requestLineIndex = 0): Wor
     (requestLineIndex === 0 && parsed.requests.length === 1),
   );
   return req ? requestToWorkbench(req) : null;
+}
+
+/**
+ * Replace one request's editable fields while retaining comments/directives
+ * that the workbench does not understand. This is a range-based, loss-reporting
+ * friendly edit: unsupported text is never reinterpreted as a body field.
+ */
+export function applyWorkbenchRequestToSource(
+  source: string,
+  requestLineIndex: number,
+  model: WorkbenchRequest,
+): string {
+  const parsed = parseHttpFile(source);
+  const req = parsed.requests.find((candidate) => candidate.requestLineIndex === requestLineIndex);
+  if (!req) throw new Error(`request not found at line ${requestLineIndex}`);
+
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const prefix: string[] = [];
+  for (let i = req.startLine; i < req.requestLineIndex; i++) {
+    const line = lines[i];
+    if (line.trimStart().startsWith('#') || line.trimStart().startsWith('//')) prefix.push(line);
+  }
+
+  const preserved: string[] = [];
+  for (let i = req.requestLineIndex + 1; i < req.endLine; i++) {
+    const line = lines[i];
+    if (line.trimStart().startsWith('#') || line.trimStart().startsWith('//')) {
+      const stripped = line.trimStart().replace(/^(#|\/\/)\s*/, '');
+      if (!/^@(test|capture)\b/.test(stripped)) preserved.push(line);
+    }
+  }
+
+  const rendered = serializeWorkbenchRequest(model).replace(/\n+$/, '').split('\n');
+  const replacement = [...prefix, ...rendered];
+  for (const line of preserved) {
+    if (!replacement.includes(line)) replacement.push(line);
+  }
+
+  const output = [
+    ...lines.slice(0, req.requestLineIndex),
+    ...replacement,
+    ...lines.slice(req.endLine),
+  ];
+  return `${output.join('\n').replace(/\n+$/, '')}\n`;
 }

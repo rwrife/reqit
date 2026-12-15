@@ -5,8 +5,14 @@ import {
   sanitizeWorkbenchRestoreState,
   serializeWorkbenchRequest,
   workbenchBodyToHttp,
+  applyWorkbenchRequestToSource,
   type WorkbenchRequest,
 } from '../src/core/workbench.js';
+import {
+  executeWorkbenchRequest,
+  prepareWorkbenchExecution,
+  type WorkbenchTransport,
+} from '../src/core/workbenchExecution.js';
 
 describe('workbench core contract', () => {
   it('parses and serializes params and headers deterministically', () => {
@@ -40,6 +46,33 @@ Content-Type: application/json
       headers: { 'Content-Type': 'application/octet-stream' },
       body: '@file=./payload.bin',
     });
+
+    const multipart = workbenchBodyToHttp({
+      type: 'multipart',
+      fields: [
+        { name: 'title', value: 'A title', kind: 'text', enabled: true },
+        { name: 'attachment', value: './payload.bin', kind: 'file', enabled: true },
+      ],
+    });
+    expect(multipart.body).toBe('title=A title\n@attachment=./payload.bin');
+
+    const parsed = parseWorkbenchRequest(
+      `POST https://example.test/items\nContent-Type: multipart/form-data\n\n${multipart.body}\n`,
+    );
+    expect(parsed?.body).toEqual({
+      type: 'multipart',
+      fields: [
+        { name: 'title', value: 'A title', kind: 'text', enabled: true },
+        { name: 'attachment', value: './payload.bin', kind: 'file', enabled: true },
+      ],
+    });
+    expect(parseWorkbenchRequest(
+      'POST https://example.test/upload\nContent-Type: application/octet-stream\n\n@file=./payload.bin\n',
+    )?.body).toEqual({
+      type: 'file',
+      path: './payload.bin',
+      contentType: 'application/octet-stream',
+    });
   });
 
   it('combines params without duplicate URL query fragments', () => {
@@ -57,5 +90,132 @@ Content-Type: application/json
       tabs: [{ id: '1', documentUri: 'file:///a.http', requestLineIndex: 4, title: 'A', dirty: false }],
       activeTabId: '1',
     });
+  });
+
+  it('updates only the request range and preserves unsupported directives', () => {
+    const source = `# @name login
+POST https://old.test
+Content-Type: text/plain
+
+old
+# @capture token = $.token
+`;
+    const model: WorkbenchRequest = {
+      method: 'GET',
+      url: 'https://new.test',
+      params: [{ name: 'limit', value: '5', enabled: true }],
+      headers: [{ name: 'Accept', value: 'application/json', enabled: true }],
+      body: { type: 'none' },
+      auth: { mode: 'none' },
+      scripts: [],
+      settings: {},
+    };
+    const edited = applyWorkbenchRequestToSource(source, 1, model);
+    expect(edited).toContain('# @name login');
+    expect(edited).toContain('GET https://new.test?limit=5');
+    expect(edited).toContain('Accept: application/json');
+    expect(edited).not.toContain('POST https://old.test');
+    expect(edited).not.toContain('old');
+  });
+
+  it('cancels execution through the shared abort signal', async () => {
+    let receivedSignal: AbortSignal | undefined;
+    const transport: WorkbenchTransport = {
+      execute: async (_intent, signal) => {
+        receivedSignal = signal;
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      },
+    };
+    const handle = executeWorkbenchRequest({
+      method: 'GET',
+      url: 'https://example.test',
+      params: [],
+      headers: [],
+      body: { type: 'none' },
+      auth: { mode: 'none' },
+      scripts: [],
+      settings: {},
+    }, transport);
+    await handle.intent;
+    handle.cancel();
+    expect(receivedSignal?.aborted).toBe(true);
+    await expect(handle.response).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('prepares bearer and api-key query execution intents', async () => {
+    const bearer = await prepareWorkbenchExecution({
+      method: 'GET',
+      url: 'https://example.test',
+      params: [],
+      headers: [],
+      body: { type: 'none' },
+      auth: { mode: 'bearer', token: 'secret', scheme: 'Bearer' },
+      scripts: [],
+      settings: {},
+    });
+    expect(bearer.headers.Authorization).toBe('Bearer secret');
+
+    const apiKey = await prepareWorkbenchExecution({
+      method: 'GET',
+      url: 'https://example.test',
+      params: [],
+      headers: [],
+      body: { type: 'none' },
+      auth: { mode: 'api-key', name: 'X-Key', value: 'secret', placement: 'query' },
+      scripts: [],
+      settings: {},
+    });
+    expect(apiKey.url).toBe('https://example.test?X-Key=secret');
+  });
+
+  it('encodes valid multipart framing, boundary headers, and binary file data', async () => {
+    const intent = await prepareWorkbenchExecution({
+      method: 'POST',
+      url: 'https://example.test/upload',
+      params: [],
+      headers: [],
+      body: {
+        type: 'multipart',
+        fields: [
+          { name: 'title', value: 'hello', kind: 'text', enabled: true },
+          { name: 'attachment', value: 'payload.bin', kind: 'file', enabled: true },
+        ],
+      },
+      auth: { mode: 'none' },
+      scripts: [],
+      settings: {},
+    }, {
+      boundary: 'test-boundary',
+      readFile: async () => Buffer.from([0, 1, 255]),
+    });
+
+    expect(intent.headers['Content-Type']).toBe('multipart/form-data; boundary=test-boundary');
+    expect(intent.body).toBeInstanceOf(Uint8Array);
+    const bytes = Buffer.from(intent.body as Uint8Array);
+    expect(bytes.includes(Buffer.from('name="title"\r\n\r\nhello\r\n'))).toBe(true);
+    expect(bytes.includes(Buffer.from('name="attachment"; filename="payload.bin"'))).toBe(true);
+    expect(bytes.includes(Buffer.from([0, 1, 255]))).toBe(true);
+    expect(bytes.subarray(-30).toString()).toContain('--test-boundary--');
+  });
+
+  it('requires an approved file reader and applies request-body size limits', async () => {
+    const fileRequest: WorkbenchRequest = {
+      method: 'POST',
+      url: 'https://example.test/upload',
+      params: [],
+      headers: [],
+      body: { type: 'file', path: './payload.bin' },
+      auth: { mode: 'none' },
+      scripts: [],
+      settings: {},
+    };
+
+    await expect(prepareWorkbenchExecution(fileRequest)).rejects.toThrow('approved workspace file reader');
+    await expect(prepareWorkbenchExecution(fileRequest, {
+      maxBodyBytes: 2,
+      readFile: async () => Buffer.from([1, 2, 3]),
+    })).rejects.toThrow('2-byte limit');
   });
 });
